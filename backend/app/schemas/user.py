@@ -1,12 +1,8 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, field_serializer
 
-
-class UserCreate(BaseModel):
-    name: str
-    email: EmailStr
-    password_hash: str
+from .timestamps import serialize_utc
 
 
 class UserResponse(BaseModel):
@@ -16,3 +12,7 @@ class UserResponse(BaseModel):
     name: str
     email: EmailStr
     created_at: datetime
+
+    @field_serializer("created_at")
+    def serialize_created_at(self, value: datetime) -> str:
+        return serialize_utc(value)

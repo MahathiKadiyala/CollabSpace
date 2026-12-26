@@ -1,51 +1,77 @@
 import { useEffect, useState } from 'react'
-import { getHealth } from '../utils/api.js'
+import { Link, useLocation } from 'react-router-dom'
+import { getUnreadNotificationCount } from '../utils/api.js'
+import { useAuth } from '../auth/useAuth.js'
+import Icon from './Icon.jsx'
+
+const pageTitles = {
+  '/': 'Dashboard',
+  '/projects': 'Projects',
+  '/tasks': 'My tasks',
+  '/notifications': 'Notifications',
+  '/profile': 'Profile',
+  '/settings': 'Settings',
+}
 
 function Navbar({ onMenuClick, isSidebarOpen }) {
-  const [backendStatus, setBackendStatus] = useState('loading')
+  const [unreadCount, setUnreadCount] = useState(null)
+  const { pathname } = useLocation()
+  const { user } = useAuth()
+  const title = pathname.startsWith('/projects/') ? 'Project workspace' : pageTitles[pathname] || 'CollabSpace'
 
   useEffect(() => {
     const controller = new AbortController()
-
-    getHealth(controller.signal)
-      .then(() => setBackendStatus('connected'))
-      .catch((error) => {
-        if (error.name !== 'AbortError') {
-          setBackendStatus('offline')
-        }
-      })
-
-    return () => controller.abort()
+    const refreshCount = () => {
+      getUnreadNotificationCount(controller.signal)
+        .then((result) => setUnreadCount(result.unread_count))
+        .catch((error) => {
+          if (error.name !== 'AbortError') setUnreadCount(null)
+        })
+    }
+    refreshCount()
+    const timer = window.setInterval(refreshCount, 30000)
+    window.addEventListener('collabspace:notifications-updated', refreshCount)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+      window.removeEventListener('collabspace:notifications-updated', refreshCount)
+    }
   }, [])
-
-  const statusLabels = {
-    loading: 'Checking backend',
-    connected: 'Backend connected',
-    offline: 'Backend unavailable',
-  }
 
   return (
     <header className="topbar">
-      <button className="hamburger-menu" onClick={onMenuClick} title="Toggle sidebar">
-        <span className={`hamburger-line ${isSidebarOpen ? 'open' : ''}`}></span>
-        <span className={`hamburger-line ${isSidebarOpen ? 'open' : ''}`}></span>
-        <span className={`hamburger-line ${isSidebarOpen ? 'open' : ''}`}></span>
+      <button
+        className="icon-button mobile-menu-button"
+        type="button"
+        onClick={onMenuClick}
+        aria-label={isSidebarOpen ? 'Close navigation menu' : 'Open navigation menu'}
+        aria-expanded={isSidebarOpen}
+      >
+        <Icon name={isSidebarOpen ? 'close' : 'menu'} size={20} />
       </button>
-      <div className="topbar-title">
-        <span className="page-title">CollabSpace</span>
+      <div className="topbar-heading">
+        <span className="topbar-context">Workspace</span>
+        <span className="topbar-title">{title}</span>
       </div>
       <div className="topbar-actions">
-        <div
-          className={`backend-status backend-status-${backendStatus}`}
-          aria-live="polite"
-          title={statusLabels[backendStatus]}
+        <Link
+          className="topbar-notifications"
+          to="/notifications"
+          aria-label={unreadCount === null ? 'Notifications' : `Notifications${unreadCount ? `, ${unreadCount} unread` : ''}`}
+          title={unreadCount === null ? 'Notifications' : `${unreadCount} unread notifications`}
         >
-          <span className="backend-status-dot" aria-hidden="true"></span>
-          <span>{statusLabels[backendStatus]}</span>
-        </div>
-        <div className="topbar-user">
-        <span className="user-name">👤 Mahathi</span>
-        </div>
+          <Icon name="bell" size={18} />
+          {unreadCount > 0 && <span className="topbar-notification-count">{unreadCount > 99 ? '99+' : unreadCount}</span>}
+        </Link>
+        <Link className="topbar-profile" to="/profile" aria-label={`Open profile for ${user?.name || 'account'}`}>
+          <span className="avatar avatar-small">
+            {user?.name?.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || 'U'}
+          </span>
+          <span className="topbar-profile-copy">
+            <strong>{user?.name}</strong>
+            <small>{user?.email}</small>
+          </span>
+        </Link>
       </div>
     </header>
   )

@@ -1,35 +1,47 @@
-import { useEffect, useState } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
-import { initialProjects } from '../data/projects.js'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
+import { useAuth } from '../auth/useAuth.js'
 import {
   createTask,
+  createMessage,
+  downloadFile,
+  createNote,
+  createAnnouncement,
+  deleteAnnouncement,
+  deleteFile,
+  deleteNote,
   deleteTask,
+  deleteProject,
+  getAnnouncements,
+  getFiles,
+  getMembers,
   getProject,
+  getProjectInvitations,
+  getProjectActivity,
   getProjectTasks,
+  getMessages,
+  getNotes,
+  removeMember,
+  inviteProjectUser,
+  searchProjectInvitees,
+  updateMemberRole,
+  updateProject,
   updateTask,
+  updateNote,
+  updateAnnouncement,
+  uploadFile,
 } from '../utils/api.js'
-import {
-  readProjectStorage,
-  readStorage,
-  removeProjectStorage,
-  writeProjectStorage,
-  writeStorage,
-  STORAGE_KEYS,
-} from '../utils/storage.js'
-
-function persistProjectProgress(projectId, progress) {
-  const projects = readStorage(STORAGE_KEYS.projects, initialProjects)
-  const updatedProjects = projects.map((project) =>
-    project.id === projectId ? { ...project, progress } : project
-  )
-  writeStorage(STORAGE_KEYS.projects, updatedProjects)
-}
+import ConfirmDialog from '../components/ConfirmDialog.jsx'
+import Icon from '../components/Icon.jsx'
+import { EmptyState, ErrorState, SkeletonCards } from '../components/PageStates.jsx'
+import { useToast } from '../components/ToastContext.js'
+import { formatLocalDateTime } from '../utils/datetime.js'
 
 // Reusable Components
 function MetricCard({ icon, label, value, subtext }) {
   return (
     <div className="metric-card">
-      <div className="metric-icon">{icon}</div>
+      <div className="metric-icon"><Icon name={icon} size={18} /></div>
       <div className="metric-content">
         <span className="metric-label">{label}</span>
         <span className="metric-value">{value}</span>
@@ -68,83 +80,55 @@ function StatCard({ title, stat, total, percentage, accent }) {
   )
 }
 
-function ActivityItem({ timestamp, author, action, details, icon }) {
-  return (
-    <div className="activity-item">
-      <div className="activity-icon">{icon}</div>
-      <div className="activity-content">
-        <div className="activity-header">
-          <span className="activity-author">{author}</span>
-          <span className="activity-action">{action}</span>
-        </div>
-        {details && <p className="activity-details">{details}</p>}
-        <span className="activity-time">{timestamp}</span>
-      </div>
-    </div>
-  )
-}
+function OverviewSection({ project, onProgressUpdate, onViewActivity }) {
+  const [tasks, setTasks] = useState([])
+  const [memberCount, setMemberCount] = useState(null)
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState('')
 
-function OverviewSection({ project }) {
-  // Dummy data for overview metrics
+  useEffect(() => {
+    const controller = new AbortController()
+    Promise.all([
+      getProjectTasks(project.id, controller.signal),
+      getMembers(project.id, controller.signal),
+    ])
+      .then(([loadedTasks, members]) => {
+        setTasks(loadedTasks)
+        setMemberCount(members.filter((member) => member.user_id !== project.owner_id).length + 1)
+        if (loadedTasks.length) onProgressUpdate(calculateTaskProgress(loadedTasks))
+      })
+      .catch((loadError) => {
+        if (loadError.name !== 'AbortError') setError(loadError.message)
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setIsLoading(false)
+      })
+    return () => controller.abort()
+  }, [project.id, project.owner_id, onProgressUpdate])
+
+  const completed = tasks.filter((task) => task.status === 'completed').length
+  const inProgress = tasks.filter((task) => task.status === 'in_progress').length
+  const todo = tasks.filter((task) => task.status === 'todo').length
+  const progress = Number(project.progress) || 0
+  const daysUntilDeadline = project.deadline
+    ? Math.ceil((new Date(`${project.deadline}T00:00:00`) - new Date(new Date().toDateString())) / 86400000)
+    : null
   const overviewMetrics = [
-    { icon: '👥', label: 'Team Members', value: project.members },
-    { icon: '✓', label: 'Total Tasks', value: 12 },
-    { icon: '✅', label: 'Completed', value: 8 },
-    { icon: '📅', label: 'Days Left', value: 18 },
-  ]
-
-  // Dummy recent activity data
-  const recentActivities = [
-    {
-      timestamp: '2 hours ago',
-      author: 'Mahathi',
-      action: 'created',
-      details: 'Task: Setup authentication module',
-      icon: '✨',
-    },
-    {
-      timestamp: '5 hours ago',
-      author: 'Alex Chen',
-      action: 'completed',
-      details: 'Task: Database schema design',
-      icon: '✅',
-    },
-    {
-      timestamp: '1 day ago',
-      author: 'Sarah Williams',
-      action: 'commented on',
-      details: 'Task: API endpoint development',
-      icon: '💬',
-    },
-    {
-      timestamp: '2 days ago',
-      author: 'Mahathi',
-      action: 'updated',
-      details: 'Project progress to 70%',
-      icon: '📊',
-    },
-    {
-      timestamp: '3 days ago',
-      author: 'Alex Chen',
-      action: 'joined',
-      details: 'the project',
-      icon: '👋',
-    },
+    { icon: 'users', label: 'Team members', value: memberCount ?? '—' },
+    { icon: 'grid', label: 'Total tasks', value: isLoading ? '—' : tasks.length },
+    { icon: 'check', label: 'Completed', value: isLoading ? '—' : completed },
+    { icon: 'calendar', label: 'Days left', value: daysUntilDeadline === null ? '—' : Math.max(0, daysUntilDeadline) },
   ]
 
   return (
     <div className="section-content">
-      {/* Main Content Grid */}
+      {error && <ErrorState title="Some overview data couldn't be loaded" message={error} />}
       <div className="overview-grid-main">
-        {/* Left Column - Description and Details */}
         <div className="overview-left">
-          {/* Description Box */}
           <div className="description-card">
             <h3>About This Project</h3>
-            <p className="description-text">{project.description}</p>
+            <p className="description-text">{project.description || 'No project description yet.'}</p>
           </div>
-
-          {/* Project Details */}
           <div className="details-card">
             <h3>Project Details</h3>
             <div className="details-grid">
@@ -153,8 +137,16 @@ function OverviewSection({ project }) {
                 <span className="detail-value">{project.type}</span>
               </div>
               <div className="detail-row">
+                <span className="detail-label">Category</span>
+                <span className="detail-value">{project.category || 'General'}</span>
+              </div>
+              {project.start_date && <div className="detail-row">
+                <span className="detail-label">Start date</span>
+                <span className="detail-value">{project.start_date}</span>
+              </div>}
+              <div className="detail-row">
                 <span className="detail-label">Deadline</span>
-                <span className="detail-value">{project.deadline}</span>
+                <span className="detail-value">{project.deadline || 'No deadline'}</span>
               </div>
               <div className="detail-row">
                 <span className="detail-label">Status</span>
@@ -164,122 +156,232 @@ function OverviewSection({ project }) {
               </div>
               <div className="detail-row">
                 <span className="detail-label">Created</span>
-                <span className="detail-value">Aug 1, 2026</span>
+                <span className="detail-value">{project.created_at ? formatLocalDateTime(project.created_at, { year: 'numeric', month: 'short', day: 'numeric' }) : '—'}</span>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Right Column - Metrics */}
         <div className="overview-right">
           <div className="metrics-grid">
-            {overviewMetrics.map((metric, idx) => (
-              <MetricCard key={idx} {...metric} />
+            {overviewMetrics.map((metric) => (
+              <MetricCard key={metric.label} {...metric} />
             ))}
           </div>
         </div>
       </div>
-
-      {/* Progress Section */}
       <div className="progress-card-large">
         <h3>Overall Progress</h3>
         <div className="progress-display-large">
           <div className="progress-visual">
-            <div className="progress-circle-large">
-              <span className="progress-text-large">{project.progress}%</span>
+            <div className="progress-circle-large" role="progressbar" aria-label="Task completion" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
+              <span className="progress-text-large">{isLoading ? '—' : `${progress}%`}</span>
             </div>
           </div>
           <div className="progress-info">
             <div className="progress-bar-full">
               <div
                 className="progress-bar-fill-full"
-                style={{
-                  width: `${project.progress}%`,
-                  background: project.accent,
-                }}
+                style={{ width: `${progress}%` }}
               ></div>
             </div>
             <div className="progress-breakdown">
               <div className="breakdown-item">
                 <span className="breakdown-label">Completed</span>
-                <span className="breakdown-value" style={{ color: project.accent }}>
-                  8/12 tasks
-                </span>
+                <span className="breakdown-value">{isLoading ? '—' : `${completed}/${tasks.length} tasks`}</span>
               </div>
               <div className="breakdown-item">
                 <span className="breakdown-label">In Progress</span>
-                <span className="breakdown-value">3/12 tasks</span>
+                <span className="breakdown-value">{isLoading ? '—' : `${inProgress} tasks`}</span>
               </div>
               <div className="breakdown-item">
                 <span className="breakdown-label">Not Started</span>
-                <span className="breakdown-value">1/12 tasks</span>
+                <span className="breakdown-value">{isLoading ? '—' : `${todo} tasks`}</span>
               </div>
             </div>
           </div>
         </div>
       </div>
-
-      {/* Stats Section */}
       <div className="stats-section">
         <h3>Task Overview</h3>
         <div className="stats-grid">
           <StatCard
             title="Task Completion"
-            stat={8}
-            total={12}
-            percentage={67}
+            stat={isLoading ? '—' : completed}
+            total={isLoading ? '—' : tasks.length}
+            percentage={progress}
             accent={project.accent}
           />
-          <StatCard title="Team Contribution" stat={4} total={5} percentage={80} accent="#06b6d4" />
+          <StatCard
+            title="Tasks in progress"
+            stat={isLoading ? '—' : inProgress}
+            total={isLoading ? '—' : tasks.length}
+            percentage={tasks.length ? Math.round((inProgress / tasks.length) * 100) : 0}
+            accent="#5280c8"
+          />
         </div>
       </div>
-
-      {/* Recent Activity */}
       <div className="activity-section">
         <h3>Recent Activity</h3>
-        <div className="activity-feed">
-          {recentActivities.map((activity, idx) => (
-            <ActivityItem key={idx} {...activity} />
-          ))}
-        </div>
+        <EmptyState
+          icon="activity"
+          title="See the project timeline"
+          description="Review project changes and collaboration events from your team."
+          action={<button className="button button-secondary" type="button" onClick={onViewActivity}>View activity</button>}
+        />
       </div>
     </div>
   )
 }
 
-// Dummy members data
-const DUMMY_MEMBERS = [
-  { id: 1, name: 'You', avatar: '👤', color: '#7c3aed' },
-  { id: 2, name: 'Alex Chen', avatar: '👨‍💻', color: '#10b981' },
-  { id: 3, name: 'Sarah Williams', avatar: '👩‍💼', color: '#f97316' },
-  { id: 4, name: 'Mahathi Reddy', avatar: '👨‍🎨', color: '#06b6d4' },
-  { id: 5, name: 'Emma Thompson', avatar: '👩‍🔬', color: '#ec4899' },
-]
+function ActivitySection({ projectId }) {
+  const [activities, setActivities] = useState([])
+  const [nextCursor, setNextCursor] = useState(null)
+  const [hasMore, setHasMore] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const [error, setError] = useState('')
 
-const TASK_MEMBERS = DUMMY_MEMBERS.filter((member) => member.id === 1)
+  const loadPage = useCallback(async (beforeId, signal) => {
+    const page = await getProjectActivity(projectId, signal, { limit: 30, beforeId })
+    return page
+  }, [projectId])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const refresh = (append = false) => loadPage(undefined, controller.signal)
+      .then((page) => {
+        if (append) {
+          setActivities((current) => {
+            const existingIds = new Set(current.map((item) => item.id))
+            return [...current, ...page.items.filter((item) => !existingIds.has(item.id))]
+          })
+        } else {
+          setActivities(page.items)
+        }
+        if (!append) {
+          setNextCursor(page.next_cursor)
+          setHasMore(page.has_more)
+        }
+        setError('')
+      })
+      .catch((loadError) => {
+        if (loadError.name !== 'AbortError') setError(loadError.message)
+      })
+
+    refresh().finally(() => {
+      if (!controller.signal.aborted) setIsLoading(false)
+    })
+    const timer = window.setInterval(() => refresh(true), 30000)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+    }
+  }, [loadPage])
+
+  const loadOlder = async () => {
+    if (!nextCursor || isLoadingMore) return
+    setIsLoadingMore(true)
+    setError('')
+    try {
+      const page = await loadPage(nextCursor)
+      setActivities((current) => {
+        const existingIds = new Set(current.map((item) => item.id))
+        return [...page.items.filter((item) => !existingIds.has(item.id)), ...current]
+      })
+      setNextCursor(page.next_cursor)
+      setHasMore(page.has_more)
+    } catch (loadError) {
+      setError(loadError.message)
+    } finally {
+      setIsLoadingMore(false)
+    }
+  }
+
+  return (
+    <section className="activity-section project-activity-section" aria-label="Project activity">
+      <div className="section-heading">
+        <div>
+          <h2>Project activity</h2>
+          <p>Recent changes from members of this project.</p>
+        </div>
+      </div>
+      {error && <ErrorState title="Activity couldn't be loaded" message={error} onRetry={() => {
+        setIsLoading(true)
+        loadPage().then((page) => {
+          setActivities(page.items)
+          setNextCursor(page.next_cursor)
+          setHasMore(page.has_more)
+          setError('')
+        }).catch((loadError) => setError(loadError.message)).finally(() => setIsLoading(false))
+      }} />}
+      {isLoading ? (
+        <div aria-label="Loading project activity">
+          <SkeletonCards count={2} />
+        </div>
+      ) : !error && activities.length === 0 ? (
+        <EmptyState
+          icon="activity"
+          title="No activity yet"
+          description="Project creation and collaboration events will appear here."
+        />
+      ) : !error && (
+        <>
+          <ol className="activity-feed">
+            {activities.map((activity) => (
+              <li className="activity-item" key={activity.id}>
+                <span className="activity-icon" aria-hidden="true">
+                  <Icon name={activity.event_type.startsWith('task') ? 'check' : activity.event_type === 'message_sent' ? 'message' : 'activity'} size={15} />
+                </span>
+                <div className="activity-content">
+                  <div className="activity-header">
+                    <span className="activity-author">{activity.actor_name}</span>
+                    <span className="activity-action">{activity.description}</span>
+                  </div>
+                  <time className="activity-time" dateTime={activity.created_at}>
+                    {formatLocalDateTime(activity.created_at)}
+                  </time>
+                </div>
+              </li>
+            ))}
+          </ol>
+          {hasMore && (
+            <button
+              className="button button-secondary activity-load-more"
+              type="button"
+              onClick={loadOlder}
+              disabled={isLoadingMore}
+            >
+              {isLoadingMore ? 'Loading…' : 'Load older activity'}
+            </button>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
 
 const formatProjectStatus = (status) =>
   (status || 'planning')
     .replaceAll('_', ' ')
     .replace(/\b\w/g, (letter) => letter.toUpperCase())
 
+const calculateTaskProgress = (tasks) => tasks.length
+  ? Math.round((tasks.filter((task) => task.status === 'completed').length / tasks.length) * 100)
+  : 0
+
 function MessageBubble({ message, isCurrentUser }) {
-  const member = DUMMY_MEMBERS.find((m) => m.id === message.memberId)
+  const author = message.senderName || (isCurrentUser ? 'You' : 'Unknown member')
 
   return (
     <div className={`message-bubble ${isCurrentUser ? 'current-user' : 'other-user'}`}>
-      <div className="message-avatar">{member?.avatar}</div>
+      <div className="message-avatar" aria-hidden="true">{author.slice(0, 1).toUpperCase()}</div>
       <div className="message-content">
         <div className="message-header">
-          <span className="message-author" style={{ color: member?.color }}>
-            {member?.name}
-          </span>
-          <span className="message-time">
-            {new Date(message.timestamp).toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-            })}
-          </span>
+          <span className="message-author">{author}</span>
+          <time className="message-time" dateTime={message.timestamp}>
+            {formatLocalDateTime(message.timestamp)}
+          </time>
         </div>
         <p className="message-text">{message.text}</p>
       </div>
@@ -288,65 +390,91 @@ function MessageBubble({ message, isCurrentUser }) {
 }
 
 // Global discussion state indexed by projectId
-let discussionState = {}
-
-function DiscussionSection({ projectId, project }) {
-  // Initialize messages for this project if not exists
-  if (!discussionState[projectId]) {
-    discussionState[projectId] = [
-      {
-        id: 1,
-        projectId,
-        memberId: 2,
-        text: 'Great project! Let me know if you need any help with the implementation.',
-        timestamp: new Date(Date.now() - 3600000).toISOString(),
-      },
-      {
-        id: 2,
-        projectId,
-        memberId: 1,
-        text: 'Thanks! We are planning to start with the database setup next week.',
-        timestamp: new Date(Date.now() - 1800000).toISOString(),
-      },
-      {
-        id: 3,
-        projectId,
-        memberId: 3,
-        text: 'I can help with the UI mockups. Should we schedule a design meeting?',
-        timestamp: new Date(Date.now() - 600000).toISOString(),
-      },
-    ]
-    discussionState[projectId] = readProjectStorage(
-      STORAGE_KEYS.discussions,
-      projectId,
-      discussionState[projectId]
-    )
-  }
-
-  const [messages, setMessages] = useState(discussionState[projectId])
+function DiscussionSection({ projectId, canWrite }) {
+  const { user: currentUser } = useAuth()
+  const [messages, setMessages] = useState([])
   const [inputValue, setInputValue] = useState('')
-  const messagesEndRef = useState(null)[1]
+  const [isLoading, setIsLoading] = useState(true)
+  const [isSending, setIsSending] = useState(false)
+  const [error, setError] = useState('')
+  const notify = useToast()
+  const latestMessageId = useRef(0)
 
-  const handleSendMessage = (e) => {
+  useEffect(() => {
+    const controller = new AbortController()
+    let pollTimer
+    const refreshMessages = async (initial = false) => {
+      try {
+        const loaded = await getMessages(
+          projectId,
+          controller.signal,
+          initial ? 0 : latestMessageId.current,
+        )
+        const mapped = loaded.map((message) => ({
+          id: message.id,
+          projectId,
+          memberId: message.user_id,
+          senderName: message.sender_name,
+          text: message.content,
+          timestamp: message.created_at,
+        }))
+        if (mapped.length) {
+          latestMessageId.current = mapped.reduce(
+            (latest, message) => Math.max(latest, message.id),
+            latestMessageId.current,
+          )
+          setMessages((current) => {
+            const existingIds = new Set(current.map((message) => message.id))
+            return [...current, ...mapped.filter((message) => !existingIds.has(message.id))]
+          })
+        }
+        setError('')
+      } catch (loadError) {
+        if (loadError.name !== 'AbortError') setError(loadError.message)
+      } finally {
+        if (initial && !controller.signal.aborted) setIsLoading(false)
+      }
+    }
+
+    refreshMessages(true).finally(() => {
+      if (!controller.signal.aborted) {
+        pollTimer = window.setInterval(() => refreshMessages(), 4000)
+      }
+    })
+    return () => {
+      controller.abort()
+      window.clearInterval(pollTimer)
+    }
+  }, [projectId])
+
+  const handleSendMessage = async (e) => {
     e.preventDefault()
     if (!inputValue.trim()) return
 
-    const newMessage = {
-      id: messages.length + 1,
-      projectId,
-      memberId: 1, // Current user is always "You"
-      text: inputValue,
-      timestamp: new Date().toISOString(),
+    setIsSending(true)
+    setError('')
+    try {
+      const created = await createMessage(projectId, inputValue.trim())
+      latestMessageId.current = Math.max(latestMessageId.current, created.id)
+      setMessages((current) => [...current, {
+        id: created.id,
+        projectId,
+        memberId: created.user_id,
+        senderName: created.sender_name,
+        text: created.content,
+        timestamp: created.created_at,
+      }])
+      setInputValue('')
+      setError('')
+    } catch (sendError) {
+      setError(sendError.message)
+      notify(sendError.message, 'error')
+    } finally {
+      setIsSending(false)
     }
 
-    const updatedMessages = [...messages, newMessage]
-    setMessages(updatedMessages)
-    discussionState[projectId] = updatedMessages
-    writeProjectStorage(STORAGE_KEYS.discussions, projectId, updatedMessages)
-    setInputValue('')
-
     // Auto-scroll to bottom
-    setTimeout(() => {
+    window.setTimeout(() => {
       const messagesContainer = document.querySelector('.messages-container')
       if (messagesContainer) {
         messagesContainer.scrollTop = messagesContainer.scrollHeight
@@ -357,22 +485,23 @@ function DiscussionSection({ projectId, project }) {
   return (
     <div className="section-content discussion-section">
       <div className="messages-container">
-        {messages.length === 0 ? (
-          <div className="empty-state">
-            <span className="empty-icon">💬</span>
-            <h3>No discussions yet</h3>
-            <p>Start a discussion to collaborate with your team</p>
-          </div>
+        {isLoading ? (
+          <SkeletonCards count={2} />
+        ) : error && messages.length === 0 ? (
+          <ErrorState title="Messages couldn't be loaded" message={error} />
+        ) : messages.length === 0 ? (
+          <EmptyState icon="message" title="No discussions yet" description="Start a discussion to collaborate with your team." />
         ) : (
           messages.map((message) => (
             <MessageBubble
               key={message.id}
               message={message}
-              isCurrentUser={message.memberId === 1}
+              isCurrentUser={message.memberId === currentUser.id}
             />
           ))
         )}
       </div>
+      {error && messages.length > 0 && <ErrorState message={error} />}
 
       <form className="message-input-form" onSubmit={handleSendMessage}>
         <input
@@ -381,20 +510,23 @@ function DiscussionSection({ projectId, project }) {
           placeholder="Type your message..."
           value={inputValue}
           onChange={(e) => setInputValue(e.target.value)}
+          aria-label="Message"
+          disabled={!canWrite || isLoading || isSending}
         />
-        <button type="submit" className="send-button">
-          <span>Send</span>
+        <button type="submit" className="send-button" disabled={!canWrite || isLoading || isSending || !inputValue.trim()}>
+          <span>{isSending ? 'Sending…' : 'Send'}</span>
         </button>
       </form>
     </div>
   )
 }
 
-function TaskCard({ task, onStatusChange, onEdit, onDelete }) {
-  const member = DUMMY_MEMBERS.find((m) => m.id === task.assigned_to)
+function TaskCard({ task, usersById, onStatusChange, onEdit, onDelete, canWrite, isSaving }) {
+  const member = usersById.get(task.assigned_to)
   const statusColors = {
     todo: '#769792',
     in_progress: '#f97316',
+    review: '#4775be',
     completed: '#10b981',
   }
   const isOverdue = task.deadline && task.status !== 'completed' && new Date(`${task.deadline}T23:59:59`) < new Date()
@@ -419,7 +551,7 @@ function TaskCard({ task, onStatusChange, onEdit, onDelete }) {
       <div className="task-meta">
         <div className="task-meta-item">
           <span className="meta-label">Assigned</span>
-          <span className="meta-value">{member?.name || (task.assigned_to ? `Member #${task.assigned_to}` : 'Unassigned')}</span>
+          <span className="meta-value">{member?.name || (task.assigned_to ? 'Unknown member' : 'Unassigned')}</span>
         </div>
         <div className="task-meta-item">
           <span className="meta-label">Due</span>
@@ -427,27 +559,29 @@ function TaskCard({ task, onStatusChange, onEdit, onDelete }) {
         </div>
       </div>
 
-      <div className="task-actions">
+      {canWrite && <div className="task-actions">
         <select
           className="status-select"
           value={task.status}
           onChange={(e) => onStatusChange(task.id, e.target.value)}
           aria-label={`Change status for ${task.title}`}
+          disabled={isSaving}
         >
           <option value="todo">TODO</option>
           <option value="in_progress">IN PROGRESS</option>
+          <option value="review">REVIEW</option>
           <option value="completed">COMPLETED</option>
         </select>
         <button type="button" className="task-edit-btn" onClick={() => onEdit(task)}>Edit</button>
         <button type="button" className="delete-task-btn" onClick={() => onDelete(task.id)}>
           Delete
         </button>
-      </div>
+      </div>}
     </article>
   )
 }
 
-function TaskModal({ task, onClose, onSubmit, isSaving, error }) {
+function TaskModal({ task, users, onClose, onSubmit, isSaving, error }) {
   const [formData, setFormData] = useState({
     title: task?.title || '',
     description: task?.description || '',
@@ -479,10 +613,10 @@ function TaskModal({ task, onClose, onSubmit, isSaving, error }) {
           <label className="form-group">Title *<input className="form-input" value={formData.title} onChange={(event) => updateField('title', event.target.value)} required maxLength="200" /></label>
           <label className="form-group">Description<textarea className="form-textarea" value={formData.description} onChange={(event) => updateField('description', event.target.value)} rows="3" /></label>
           <div className="form-grid">
-            <label className="form-group">Assign to<select className="form-select" value={formData.assigned_to} onChange={(event) => updateField('assigned_to', event.target.value)}><option value="">Unassigned</option>{TASK_MEMBERS.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label>
+            <label className="form-group">Assign to<select className="form-select" value={formData.assigned_to} onChange={(event) => updateField('assigned_to', event.target.value)}><option value="">Unassigned</option>{users.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label>
             <label className="form-group">Deadline<input type="date" className="form-input" value={formData.deadline} onChange={(event) => updateField('deadline', event.target.value)} /></label>
-            <label className="form-group">Priority<select className="form-select" value={formData.priority} onChange={(event) => updateField('priority', event.target.value)}><option value="low">LOW</option><option value="medium">MEDIUM</option><option value="high">HIGH</option></select></label>
-            <label className="form-group">Status<select className="form-select" value={formData.status} onChange={(event) => updateField('status', event.target.value)}><option value="todo">TODO</option><option value="in_progress">IN PROGRESS</option><option value="completed">COMPLETED</option></select></label>
+            <label className="form-group">Priority<select className="form-select" value={formData.priority} onChange={(event) => updateField('priority', event.target.value)}><option value="low">LOW</option><option value="medium">MEDIUM</option><option value="high">HIGH</option><option value="urgent">URGENT</option></select></label>
+            <label className="form-group">Status<select className="form-select" value={formData.status} onChange={(event) => updateField('status', event.target.value)}><option value="todo">TODO</option><option value="in_progress">IN PROGRESS</option><option value="review">REVIEW</option><option value="completed">COMPLETED</option></select></label>
           </div>
           {error && <p className="error-message">{error}</p>}
           <div className="modal-actions"><button type="button" className="button-secondary" onClick={onClose}>Cancel</button><button type="submit" className="button-primary" disabled={isSaving}>{isSaving ? 'Saving...' : task ? 'Save Changes' : 'Create Task'}</button></div>
@@ -492,20 +626,36 @@ function TaskModal({ task, onClose, onSubmit, isSaving, error }) {
   )
 }
 
-function TasksSection({ projectId }) {
+function TasksSection({ projectId, project, onProgressUpdate, canWrite }) {
   const [tasks, setTasks] = useState([])
+  const [users, setUsers] = useState([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState('')
   const [editingTask, setEditingTask] = useState(null)
   const [isCreating, setIsCreating] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [formError, setFormError] = useState('')
+  const [taskToDelete, setTaskToDelete] = useState(null)
+  const [isDeleting, setIsDeleting] = useState(false)
+  const [savingTaskId, setSavingTaskId] = useState(null)
+  const notify = useToast()
+  const usersById = new Map(users.map((user) => [user.id, user]))
 
-  const loadTasks = async (signal) => {
+  const loadTasks = async (signal, updateEmptyProgress = false) => {
     setIsLoading(true)
     try {
-      const loadedTasks = await getProjectTasks(projectId, signal)
+      const [loadedTasks, members] = await Promise.all([
+        getProjectTasks(projectId, signal),
+        getMembers(projectId, signal),
+      ])
       setTasks(loadedTasks)
+      setUsers([
+        project.owner,
+        ...members
+          .filter((member) => member.role.toLowerCase() !== 'viewer')
+          .map((member) => ({ id: member.user_id, name: member.name, email: member.email })),
+      ])
+      if (loadedTasks.length || updateEmptyProgress) onProgressUpdate(calculateTaskProgress(loadedTasks))
       setError('')
     } catch (loadError) {
       if (loadError.name !== 'AbortError') setError(loadError.message)
@@ -514,14 +664,16 @@ function TasksSection({ projectId }) {
     }
   }
 
+  /* eslint-disable react-hooks/exhaustive-deps */
   useEffect(() => {
     const controller = new AbortController()
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadTasks(controller.signal)
     return () => controller.abort()
   }, [projectId])
+  /* eslint-enable react-hooks/exhaustive-deps */
 
-  const refreshTasks = async () => loadTasks()
-  const calculateProgress = (taskList) => taskList.length ? Math.round((taskList.filter((task) => task.status === 'completed').length / taskList.length) * 100) : 0
+  const refreshTasks = async () => loadTasks(undefined, true)
 
   const handleSubmit = async (taskData) => {
     setIsSaving(true)
@@ -532,35 +684,60 @@ function TasksSection({ projectId }) {
       await refreshTasks()
       setEditingTask(null)
       setIsCreating(false)
+      notify(editingTask ? 'Task updated' : 'Task created')
     } catch (saveError) {
       setFormError(saveError.message)
+      notify(saveError.message, 'error')
     } finally {
       setIsSaving(false)
     }
   }
 
   const handleStatusChange = async (taskId, status) => {
+    const previous = tasks.find((task) => task.id === taskId)
+    if (!previous || previous.status === status) return
+    const optimistic = tasks.map((task) => task.id === taskId ? { ...task, status } : task)
+    setTasks(optimistic)
+    onProgressUpdate(calculateTaskProgress(optimistic))
+    setSavingTaskId(taskId)
     try {
-      await updateTask(taskId, { status })
-      await refreshTasks()
+      const saved = await updateTask(taskId, { status })
+      const persisted = optimistic.map((task) => task.id === taskId ? saved : task)
+      setTasks(persisted)
+      onProgressUpdate(calculateTaskProgress(persisted))
+      setError('')
+      notify('Task status updated')
     } catch (updateError) {
+      const reverted = optimistic.map((task) => task.id === taskId ? previous : task)
+      setTasks(reverted)
+      onProgressUpdate(calculateTaskProgress(reverted))
       setError(updateError.message)
+      notify(updateError.message, 'error')
+    } finally {
+      setSavingTaskId(null)
     }
   }
 
-  const handleDelete = async (taskId) => {
-    if (!window.confirm('Delete this task?')) return
+  const handleDelete = async () => {
+    if (!taskToDelete) return
+    setIsDeleting(true)
     try {
-      await deleteTask(taskId)
+      await deleteTask(taskToDelete.id)
       await refreshTasks()
+      notify('Task deleted')
+      setTaskToDelete(null)
     } catch (deleteError) {
       setError(deleteError.message)
+      notify(deleteError.message, 'error')
+    } finally {
+      setIsDeleting(false)
     }
   }
 
   const columns = [
     ['todo', 'TODO'],
     ['in_progress', 'IN PROGRESS'],
+    ['review', 'REVIEW'],
     ['completed', 'COMPLETED'],
   ]
   const completedTasks = tasks.filter((task) => task.status === 'completed')
@@ -568,22 +745,22 @@ function TasksSection({ projectId }) {
   return (
     <div className="section-content tasks-section">
       <div className="tasks-header">
-        <div className="tasks-stats"><div className="stat-item"><span className="stat-count">{tasks.length}</span><span className="stat-label">Total Tasks</span></div><div className="stat-item"><span className="stat-count">{completedTasks.length}</span><span className="stat-label">Completed</span></div><div className="stat-item"><span className="stat-count">{calculateProgress(tasks)}%</span><span className="stat-label">Progress</span></div></div>
-        <button className="add-task-button" onClick={() => { setFormError(''); setIsCreating(true) }}>+ New Task</button>
+        <div className="tasks-stats"><div className="stat-item"><span className="stat-count">{isLoading ? '—' : tasks.length}</span><span className="stat-label">Total Tasks</span></div><div className="stat-item"><span className="stat-count">{isLoading ? '—' : completedTasks.length}</span><span className="stat-label">Completed</span></div><div className="stat-item"><span className="stat-count">{isLoading ? '—' : `${calculateTaskProgress(tasks)}%`}</span><span className="stat-label">Progress</span></div></div>
+        {canWrite && <button className="add-task-button" onClick={() => { setFormError(''); setIsCreating(true) }}>+ New Task</button>}
       </div>
-      {isLoading && <div className="empty-state"><p>Loading tasks...</p></div>}
-      {!isLoading && error && <div className="empty-state"><h3>Could not load tasks</h3><p>{error}</p></div>}
-      {!isLoading && !error && tasks.length === 0 && <div className="empty-state"><span className="empty-icon">✓</span><h3>No tasks yet</h3><p>Create your first task.</p></div>}
-      {!isLoading && !error && tasks.length > 0 && <div className="tasks-board">{columns.map(([status, label]) => <div className="task-column" key={status}><div className="column-header"><h3>{label}</h3><span className="column-count">{tasks.filter((task) => task.status === status).length}</span></div><div className="tasks-list">{tasks.filter((task) => task.status === status).map((task) => <TaskCard key={task.id} task={task} onStatusChange={handleStatusChange} onEdit={(selectedTask) => { setFormError(''); setEditingTask(selectedTask) }} onDelete={handleDelete} />)}</div></div>)}</div>}
-      {(isCreating || editingTask) && <TaskModal task={editingTask} onClose={() => { setIsCreating(false); setEditingTask(null) }} onSubmit={handleSubmit} isSaving={isSaving} error={formError} />}
+      {error && <ErrorState title="Task update failed" message={error} onRetry={refreshTasks} />}
+      {isLoading && <SkeletonCards count={3} />}
+      {!isLoading && !error && tasks.length === 0 && <EmptyState icon="check" title="No tasks yet" description="Create the first task for this project." />}
+      {!isLoading && tasks.length > 0 && <div className="tasks-board">{columns.map(([status, label]) => <div className="task-column" key={status} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const taskId = Number(event.dataTransfer.getData('text/plain')); if (taskId) handleStatusChange(taskId, status) }}><div className="column-header"><h3>{label}</h3><span className="column-count">{tasks.filter((task) => task.status === status).length}</span></div><div className="tasks-list">{tasks.filter((task) => task.status === status).map((task) => <div key={task.id} draggable={canWrite} onDragStart={(event) => { event.dataTransfer.setData('text/plain', String(task.id)); event.dataTransfer.effectAllowed = 'move' }}><TaskCard task={task} usersById={usersById} onStatusChange={handleStatusChange} onEdit={(selectedTask) => { setFormError(''); setEditingTask(selectedTask) }} onDelete={() => setTaskToDelete(task)} canWrite={canWrite} isSaving={savingTaskId === task.id} /></div>)}</div></div>)}</div>}
+      {(isCreating || editingTask) && <TaskModal task={editingTask} users={users} onClose={() => { setIsCreating(false); setEditingTask(null) }} onSubmit={handleSubmit} isSaving={isSaving} error={formError} />}
+      {taskToDelete && <ConfirmDialog title="Delete task?" description={`This will permanently delete “${taskToDelete.title}”.`} isPending={isDeleting} onCancel={() => setTaskToDelete(null)} onConfirm={handleDelete} />}
     </div>
   )
 }
 
-function NoteCard({ note, onEdit, onDelete, isEditing, onSaveEdit, onCancelEdit, editData, setEditData }) {
+function NoteCard({ note, onEdit, onDelete, isEditing, onSaveEdit, onCancelEdit, editData, setEditData, canManage, isSaving }) {
   const formatDate = (dateString) => {
-    const date = new Date(dateString)
-    return date.toLocaleDateString('en-US', {
+    return formatLocalDateTime(dateString, {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
@@ -594,30 +771,37 @@ function NoteCard({ note, onEdit, onDelete, isEditing, onSaveEdit, onCancelEdit,
 
   if (isEditing) {
     return (
-      <div className="note-card note-card-editing">
+      <form className="note-card note-card-editing" onSubmit={(event) => {
+        event.preventDefault()
+        onSaveEdit()
+      }}>
         <input
           type="text"
           className="note-edit-title"
           value={editData.title}
           onChange={(e) => setEditData({ ...editData, title: e.target.value })}
           placeholder="Note title..."
+          aria-label="Note title"
+          required
         />
         <textarea
           className="note-edit-content"
           value={editData.content}
           onChange={(e) => setEditData({ ...editData, content: e.target.value })}
           placeholder="Note content..."
+          aria-label="Note content"
           rows="6"
+          required
         />
         <div className="note-edit-actions">
-          <button className="save-note-btn" onClick={onSaveEdit}>
-            Save
+          <button type="submit" className="save-note-btn" disabled={isSaving}>
+            {isSaving ? 'Saving…' : 'Save'}
           </button>
-          <button className="cancel-edit-btn" onClick={onCancelEdit}>
+          <button type="button" className="cancel-edit-btn" onClick={onCancelEdit} disabled={isSaving}>
             Cancel
           </button>
         </div>
-      </div>
+      </form>
     )
   }
 
@@ -625,20 +809,20 @@ function NoteCard({ note, onEdit, onDelete, isEditing, onSaveEdit, onCancelEdit,
     <div className="note-card">
       <div className="note-header">
         <h3 className="note-title">{note.title}</h3>
-        <div className="note-actions">
-          <button className="note-action-btn edit-btn" onClick={() => onEdit(note.id)}>
+        {canManage && <div className="note-actions">
+          <button type="button" className="note-action-btn edit-btn" onClick={() => onEdit(note.id)} aria-label={`Edit ${note.title}`}>
             ✎
           </button>
-          <button className="note-action-btn delete-btn" onClick={() => onDelete(note.id)}>
+          <button type="button" className="note-action-btn delete-btn" onClick={() => onDelete(note.id)} aria-label={`Delete ${note.title}`}>
             ✕
           </button>
-        </div>
+        </div>}
       </div>
 
       <p className="note-content">{note.content}</p>
 
       <div className="note-footer">
-        <span className="note-date">{formatDate(note.createdAt)}</span>
+        <span className="note-date">Created by {note.creatorName} · {formatDate(note.createdAt)}</span>
         {note.updatedAt !== note.createdAt && (
           <span className="note-edited">(edited {formatDate(note.updatedAt)})</span>
         )}
@@ -647,20 +831,21 @@ function NoteCard({ note, onEdit, onDelete, isEditing, onSaveEdit, onCancelEdit,
   )
 }
 
-function NoteForm({ onAddNote, isOpen, setIsOpen }) {
+function NoteForm({ onAddNote, isOpen, setIsOpen, isSaving }) {
   const [formData, setFormData] = useState({
     title: '',
     content: '',
   })
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     if (!formData.title.trim()) return
 
-    onAddNote({
+    const saved = await onAddNote({
       title: formData.title,
       content: formData.content,
     })
+    if (!saved) return
 
     setFormData({
       title: '',
@@ -682,6 +867,7 @@ function NoteForm({ onAddNote, isOpen, setIsOpen }) {
               type="text"
               className="form-input"
               placeholder="Note title *"
+              aria-label="Note title"
               value={formData.title}
               onChange={(e) => setFormData({ ...formData, title: e.target.value })}
               required
@@ -693,15 +879,17 @@ function NoteForm({ onAddNote, isOpen, setIsOpen }) {
             <textarea
               className="form-textarea"
               placeholder="Write your note here..."
+              aria-label="Note content"
               value={formData.content}
               onChange={(e) => setFormData({ ...formData, content: e.target.value })}
               rows="6"
+              required
             />
           </div>
 
           <div className="form-row form-actions">
-            <button type="submit" className="primary-button">
-              Create Note
+            <button type="submit" className="primary-button" disabled={isSaving}>
+              {isSaving ? 'Saving…' : 'Create Note'}
             </button>
             <button
               type="button"
@@ -718,69 +906,65 @@ function NoteForm({ onAddNote, isOpen, setIsOpen }) {
 }
 
 // Global notes state indexed by projectId
-let notesState = {}
-
-function NotesSection({ projectId, project }) {
-  // Initialize notes for this project if not exists
-  if (!notesState[projectId]) {
-    notesState[projectId] = [
-      {
-        id: 1,
-        projectId,
-        title: 'Project Requirements',
-        content:
-          'Document all project requirements and acceptance criteria. Include: user stories, functional requirements, non-functional requirements, and acceptance tests.',
-        createdAt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
-        updatedAt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 2,
-        projectId,
-        title: 'Architecture Notes',
-        content:
-          'Key design decisions: Using microservices architecture with Docker containers. Database: PostgreSQL for relational data. Cache: Redis for performance. Message queue: RabbitMQ for async processing.',
-        createdAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString(),
-        updatedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 3,
-        projectId,
-        title: 'Meeting Notes - Aug 28',
-        content:
-          'Team sync meeting: Discussed sprint planning for next 2 weeks. Frontend team will focus on UI components. Backend team will work on API endpoints. QA will prepare test cases. Next meeting: Sept 4.',
-        createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
-        updatedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 4,
-        projectId,
-        title: 'API Endpoints Todo',
-        content:
-          'Remaining endpoints to implement:\n- PUT /projects/:id (update project)\n- DELETE /projects/:id (delete project)\n- GET /projects/:id/tasks (list tasks)\n- POST /tasks (create task)\n- PATCH /tasks/:id (update task status)',
-        createdAt: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString(),
-        updatedAt: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-    ]
-    notesState[projectId] = readProjectStorage(STORAGE_KEYS.notes, projectId, notesState[projectId])
-  }
-
-  const [notes, setNotes] = useState(notesState[projectId])
+function NotesSection({ projectId, canWrite, isProjectOwner }) {
+  const { user: currentUser } = useAuth()
+  const [notes, setNotes] = useState([])
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [editingId, setEditingId] = useState(null)
   const [editData, setEditData] = useState({ title: '', content: '' })
+  const [isLoading, setIsLoading] = useState(true)
+  const [isSaving, setIsSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [noteToDelete, setNoteToDelete] = useState(null)
+  const [isDeleting, setIsDeleting] = useState(false)
+  const notify = useToast()
 
-  const handleAddNote = (noteData) => {
-    const newNote = {
-      id: Math.max(...notes.map((n) => n.id), 0) + 1,
-      projectId,
-      ...noteData,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+  useEffect(() => {
+    const controller = new AbortController()
+    getNotes(projectId, controller.signal)
+      .then((loaded) => setNotes(loaded.map((note) => ({
+        id: note.id,
+        projectId,
+        userId: note.user_id,
+        creatorName: note.creator_name,
+        title: note.title,
+        content: note.content,
+        createdAt: note.created_at,
+        updatedAt: note.updated_at,
+      }))))
+      .catch((loadError) => {
+        if (loadError.name !== 'AbortError') setError(loadError.message)
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setIsLoading(false)
+      })
+    return () => controller.abort()
+  }, [projectId])
+
+  const handleAddNote = async (noteData) => {
+    setIsSaving(true)
+    setError('')
+    try {
+      const created = await createNote(projectId, noteData)
+      setNotes((current) => [...current, {
+        id: created.id,
+        projectId,
+        userId: created.user_id,
+        creatorName: created.creator_name,
+        title: created.title,
+        content: created.content,
+        createdAt: created.created_at,
+        updatedAt: created.updated_at,
+      }])
+      notify('Note created')
+      return true
+    } catch (saveError) {
+      setError(saveError.message)
+      notify(saveError.message, 'error')
+      return false
+    } finally {
+      setIsSaving(false)
     }
-    const updatedNotes = [...notes, newNote]
-    setNotes(updatedNotes)
-    notesState[projectId] = updatedNotes
-    writeProjectStorage(STORAGE_KEYS.notes, projectId, updatedNotes)
   }
 
   const handleEditNote = (noteId) => {
@@ -791,17 +975,25 @@ function NotesSection({ projectId, project }) {
     }
   }
 
-  const handleSaveEdit = () => {
-    const updatedNotes = notes.map((n) =>
-      n.id === editingId
-        ? { ...n, title: editData.title, content: editData.content, updatedAt: new Date().toISOString() }
-        : n
-    )
-    setNotes(updatedNotes)
-    notesState[projectId] = updatedNotes
-    writeProjectStorage(STORAGE_KEYS.notes, projectId, updatedNotes)
-    setEditingId(null)
-    setEditData({ title: '', content: '' })
+  const handleSaveEdit = async () => {
+    setIsSaving(true)
+    setError('')
+    try {
+      const updated = await updateNote(editingId, editData)
+      setNotes((current) => current.map((note) =>
+        note.id === editingId
+          ? { ...note, title: updated.title, content: updated.content, updatedAt: updated.updated_at }
+          : note
+      ))
+      setEditingId(null)
+      setEditData({ title: '', content: '' })
+      notify('Note updated')
+    } catch (saveError) {
+      setError(saveError.message)
+      notify(saveError.message, 'error')
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   const handleCancelEdit = () => {
@@ -809,29 +1001,35 @@ function NotesSection({ projectId, project }) {
     setEditData({ title: '', content: '' })
   }
 
-  const handleDeleteNote = (noteId) => {
-    const updatedNotes = notes.filter((n) => n.id !== noteId)
-    setNotes(updatedNotes)
-    notesState[projectId] = updatedNotes
-    writeProjectStorage(STORAGE_KEYS.notes, projectId, updatedNotes)
+  const handleDeleteNote = async () => {
+    if (!noteToDelete) return
+    setIsDeleting(true)
+    try {
+      await deleteNote(noteToDelete.id)
+      setNotes((current) => current.filter((note) => note.id !== noteToDelete.id))
+      setNoteToDelete(null)
+      notify('Note deleted')
+    } catch (deleteError) {
+      setError(deleteError.message)
+      notify(deleteError.message, 'error')
+    } finally {
+      setIsDeleting(false)
+    }
   }
 
   return (
     <div className="section-content notes-section">
+      {error && <ErrorState title="Notes couldn't be updated" message={error} />}
       <div className="notes-header">
         <div className="notes-info">
           <h3>Project Notes</h3>
-          <p className="notes-subtitle">{notes.length} notes</p>
+          <p className="notes-subtitle">{isLoading ? 'Loading notes…' : `${notes.length} notes`}</p>
         </div>
-        <NoteForm onAddNote={handleAddNote} isOpen={isFormOpen} setIsOpen={setIsFormOpen} />
+        {canWrite && <NoteForm onAddNote={handleAddNote} isOpen={isFormOpen} setIsOpen={setIsFormOpen} isSaving={isSaving} />}
       </div>
 
-      {notes.length === 0 ? (
-        <div className="empty-state">
-          <span className="empty-icon">📝</span>
-          <h3>No notes yet</h3>
-          <p>Add notes to keep important information organized</p>
-        </div>
+      {isLoading ? <SkeletonCards count={2} /> : notes.length === 0 && !error ? (
+        <EmptyState icon="note" title="No notes yet" description="Add notes to keep important information organized." />
       ) : (
         <div className="notes-grid">
           {notes.map((note) => (
@@ -839,21 +1037,24 @@ function NotesSection({ projectId, project }) {
               key={note.id}
               note={note}
               onEdit={handleEditNote}
-              onDelete={handleDeleteNote}
+              onDelete={(noteId) => setNoteToDelete(notes.find((note) => note.id === noteId))}
               isEditing={editingId === note.id}
               onSaveEdit={handleSaveEdit}
               onCancelEdit={handleCancelEdit}
               editData={editData}
               setEditData={setEditData}
+              canManage={isProjectOwner || note.userId === currentUser.id}
+              isSaving={isSaving}
             />
           ))}
         </div>
       )}
+      {noteToDelete && <ConfirmDialog title="Delete note?" description={`This will permanently delete “${noteToDelete.title}”.`} isPending={isDeleting} onCancel={() => setNoteToDelete(null)} onConfirm={handleDeleteNote} />}
     </div>
   )
 }
 
-function FileCard({ file, onRemove }) {
+function FileCard({ file, onRemove, canRemove, onDownload, isDownloading }) {
   const getFileIcon = (type) => {
     const iconMap = {
       pdf: '📄',
@@ -878,6 +1079,7 @@ function FileCard({ file, onRemove }) {
   }
 
   const formatFileSize = (bytes) => {
+    if (!Number.isFinite(bytes)) return 'Unavailable'
     if (bytes === 0) return '0 Bytes'
     const k = 1024
     const sizes = ['Bytes', 'KB', 'MB', 'GB']
@@ -886,8 +1088,7 @@ function FileCard({ file, onRemove }) {
   }
 
   const formatDate = (dateString) => {
-    const date = new Date(dateString)
-    return date.toLocaleDateString('en-US', {
+    return formatLocalDateTime(dateString, {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
@@ -896,44 +1097,46 @@ function FileCard({ file, onRemove }) {
 
   return (
     <div className="file-card">
-      <div className="file-icon">{getFileIcon(file.type.toLowerCase())}</div>
+      <div className="file-icon">{getFileIcon((file.type || '').toLowerCase())}</div>
 
       <div className="file-info">
         <h4 className="file-name">{file.name}</h4>
         <div className="file-meta">
-          <span className="file-type">{file.type.toUpperCase()}</span>
+          <span className="file-type">{(file.type || 'File').toUpperCase()}</span>
           <span className="file-size">{formatFileSize(file.size)}</span>
         </div>
         <span className="file-date">{formatDate(file.uploadedAt)}</span>
+        <span className="file-uploader">Uploaded by {file.uploaderName || 'Unknown user'}</span>
       </div>
 
       <div className="file-actions">
-        <button className="download-file-btn" title="Download file">
-          ↓
+        <button
+          type="button"
+          className="download-file-btn"
+          onClick={() => onDownload(file)}
+          disabled={isDownloading}
+          aria-label={`Download ${file.name}`}
+          title={isDownloading ? 'Downloading…' : 'Download file'}
+        >
+          {isDownloading ? '…' : '↓'}
         </button>
-        <button className="remove-file-btn" onClick={() => onRemove(file.id)} title="Delete file">
-          ✕
-        </button>
+        {canRemove && (
+          <button type="button" className="remove-file-btn" onClick={() => onRemove(file.id)} title="Delete file" aria-label={`Delete ${file.name}`}>
+            ✕
+          </button>
+        )}
       </div>
     </div>
   )
 }
 
-function FileUpload({ onFileSelect }) {
+function FileUpload({ onFilesSelect, disabled }) {
   const [isDragging, setIsDragging] = useState(false)
 
   const handleFileInput = (e) => {
-    const files = e.target.files
-    if (files) {
-      Array.from(files).forEach((file) => {
-        onFileSelect({
-          name: file.name,
-          type: file.name.split('.').pop(),
-          size: file.size,
-        })
-      })
-      e.target.value = '' // Reset input
-    }
+    const files = Array.from(e.target.files || [])
+    if (files.length && !disabled) onFilesSelect(files)
+    e.target.value = ''
   }
 
   const handleDragOver = (e) => {
@@ -948,16 +1151,8 @@ function FileUpload({ onFileSelect }) {
   const handleDrop = (e) => {
     e.preventDefault()
     setIsDragging(false)
-    const files = e.dataTransfer.files
-    if (files) {
-      Array.from(files).forEach((file) => {
-        onFileSelect({
-          name: file.name,
-          type: file.name.split('.').pop(),
-          size: file.size,
-        })
-      })
-    }
+    const files = Array.from(e.dataTransfer.files || [])
+    if (files.length && !disabled) onFilesSelect(files)
   }
 
   return (
@@ -973,93 +1168,122 @@ function FileUpload({ onFileSelect }) {
         className="file-input-hidden"
         onChange={handleFileInput}
         multiple
+        accept=".7z,.csv,.doc,.docx,.gif,.jpeg,.jpg,.md,.mov,.mp3,.mp4,.pdf,.png,.ppt,.pptx,.rar,.txt,.wav,.webp,.xls,.xlsx,.zip"
+        disabled={disabled}
         style={{ display: 'none' }}
       />
       <label htmlFor="file-input" className="file-upload-label">
         <span className="upload-icon">📁</span>
-        <span className="upload-text">Click to upload or drag and drop</span>
-        <span className="upload-subtext">Supported all file types</span>
+        <span className="upload-text">{disabled ? 'Uploading…' : 'Click to upload or drag and drop'}</span>
+        <span className="upload-subtext">PDF, Office files, images, text and common archives · 25 MB max</span>
       </label>
     </div>
   )
 }
 
 // Global files state indexed by projectId
-let filesState = {}
+function FilesSection({ projectId, canWrite, isProjectOwner, currentUserId }) {
+  const [files, setFiles] = useState([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [isUploading, setIsUploading] = useState(false)
+  const [error, setError] = useState('')
+  const [fileToDelete, setFileToDelete] = useState(null)
+  const [isDeleting, setIsDeleting] = useState(false)
+  const [downloadingFileId, setDownloadingFileId] = useState(null)
+  const notify = useToast()
 
-function FilesSection({ projectId, project }) {
-  // Initialize files for this project if not exists
-  if (!filesState[projectId]) {
-    filesState[projectId] = [
-      {
-        id: 1,
+  useEffect(() => {
+    const controller = new AbortController()
+    getFiles(projectId, controller.signal)
+      .then((loaded) => setFiles(loaded.map((file) => ({
+        id: file.id,
         projectId,
-        name: 'Project_Proposal.pdf',
-        type: 'pdf',
-        size: 2457600,
-        uploadedAt: new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 2,
-        projectId,
-        name: 'Design_Mockups.zip',
-        type: 'zip',
-        size: 15728640,
-        uploadedAt: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 3,
-        projectId,
-        name: 'API_Documentation.docx',
-        type: 'docx',
-        size: 512000,
-        uploadedAt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 4,
-        projectId,
-        name: 'Database_Schema.png',
-        type: 'png',
-        size: 1024000,
-        uploadedAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 5,
-        projectId,
-        name: 'Meeting_Notes_Aug28.txt',
-        type: 'txt',
-        size: 125000,
-        uploadedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 6,
-        projectId,
-        name: 'Requirements_Spreadsheet.xlsx',
-        type: 'xlsx',
-        size: 768000,
-        uploadedAt: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-    ]
-  }
+        userId: file.user_id,
+        name: file.filename,
+        type: file.filename.split('.').pop(),
+        size: file.size_bytes,
+        uploaderName: file.uploader_name,
+        uploadedAt: file.uploaded_at,
+        url: file.file_url,
+      }))))
+      .catch((loadError) => {
+        if (loadError.name !== 'AbortError') setError(loadError.message)
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setIsLoading(false)
+      })
+    return () => controller.abort()
+  }, [projectId])
 
-  const [files, setFiles] = useState(filesState[projectId])
-
-  const handleFileSelect = (fileData) => {
-    const newFile = {
-      id: Math.max(...files.map((f) => f.id), 0) + 1,
-      projectId,
-      ...fileData,
-      uploadedAt: new Date().toISOString(),
+  const handleFilesSelect = async (selectedFiles) => {
+    setIsUploading(true)
+    setError('')
+    const uploadedFiles = []
+    const uploadErrors = []
+    for (const file of selectedFiles) {
+      try {
+        const created = await uploadFile(projectId, file)
+        uploadedFiles.push({
+          id: created.id,
+          projectId,
+          userId: created.user_id,
+          name: created.filename,
+          type: created.filename.split('.').pop(),
+          size: created.size_bytes,
+          uploaderName: created.uploader_name,
+          uploadedAt: created.uploaded_at,
+          url: created.file_url,
+        })
+      } catch (uploadError) {
+        uploadErrors.push(`${file.name}: ${uploadError.message}`)
+      }
     }
-    const updatedFiles = [...files, newFile]
-    setFiles(updatedFiles)
-    filesState[projectId] = updatedFiles
+    if (uploadedFiles.length) setFiles((current) => [...current, ...uploadedFiles])
+    if (uploadErrors.length) {
+      const message = uploadErrors.join('; ')
+      setError(message)
+      notify(message, 'error')
+    } else {
+      notify(uploadedFiles.length === 1 ? 'File uploaded' : `${uploadedFiles.length} files uploaded`)
+    }
+    setIsUploading(false)
   }
 
-  const handleRemoveFile = (fileId) => {
-    const updatedFiles = files.filter((f) => f.id !== fileId)
-    setFiles(updatedFiles)
-    filesState[projectId] = updatedFiles
+  const handleDownloadFile = async (file) => {
+    setDownloadingFileId(file.id)
+    setError('')
+    try {
+      const contents = await downloadFile(file.id)
+      const url = window.URL.createObjectURL(contents)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = file.name
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      window.URL.revokeObjectURL(url)
+    } catch (downloadError) {
+      setError(downloadError.message)
+      notify(downloadError.message, 'error')
+    } finally {
+      setDownloadingFileId(null)
+    }
+  }
+
+  const handleRemoveFile = async () => {
+    if (!fileToDelete) return
+    setIsDeleting(true)
+    try {
+      await deleteFile(fileToDelete.id)
+      setFiles((current) => current.filter((file) => file.id !== fileToDelete.id))
+      setFileToDelete(null)
+      notify('File deleted')
+    } catch (deleteError) {
+      setError(deleteError.message)
+      notify(deleteError.message, 'error')
+    } finally {
+      setIsDeleting(false)
+    }
   }
 
   const totalSize = files.reduce((sum, file) => sum + file.size, 0)
@@ -1077,20 +1301,15 @@ function FilesSection({ projectId, project }) {
       <div className="files-header">
         <div className="files-info">
           <h3>Project Files</h3>
-          <p className="files-subtitle">
-            {files.length} files • {formatTotalSize(totalSize)}
-          </p>
+          <p className="files-subtitle">{isLoading ? 'Loading files…' : `${files.length} files · ${files.every((file) => Number.isFinite(file.size)) ? formatTotalSize(totalSize) : 'total size unavailable'}`}</p>
         </div>
       </div>
 
-      <FileUpload onFileSelect={handleFileSelect} />
+      {error && <ErrorState title="Files couldn't be updated" message={error} />}
+      {canWrite && <FileUpload onFilesSelect={handleFilesSelect} disabled={isUploading} />}
 
-      {files.length === 0 ? (
-        <div className="empty-state">
-          <span className="empty-icon">📁</span>
-          <h3>No files yet</h3>
-          <p>Upload files to share with your team</p>
-        </div>
+      {isLoading ? <SkeletonCards count={2} /> : files.length === 0 && !error ? (
+        <EmptyState icon="file" title="No files yet" description="Upload files to share with your team." />
       ) : (
         <div className="files-list">
           <div className="files-list-header">
@@ -1100,15 +1319,24 @@ function FilesSection({ projectId, project }) {
             <span className="header-actions">Actions</span>
           </div>
           {files.map((file) => (
-            <FileCard key={file.id} file={file} onRemove={handleRemoveFile} />
+            <FileCard
+              key={file.id}
+              file={file}
+              onRemove={() => setFileToDelete(file)}
+              onDownload={handleDownloadFile}
+              isDownloading={downloadingFileId === file.id}
+              canRemove={isProjectOwner || file.userId === currentUserId}
+            />
           ))}
         </div>
       )}
+      {fileToDelete && <ConfirmDialog title="Delete file?" description={`This will permanently delete “${fileToDelete.name}”.`} isPending={isDeleting} onCancel={() => setFileToDelete(null)} onConfirm={handleRemoveFile} />}
     </div>
   )
 }
 
-function MemberCard({ member, isOwner, onRemove }) {
+function MemberCard({ member, isOwner, onRemove, onRoleChange, canManage }) {
+  const displayRole = isOwner ? 'Owner' : member.role.toLowerCase() === 'viewer' ? 'Viewer' : 'Member'
   const getRoleColor = (role) => {
     const colors = {
       Owner: '#7c3aed',
@@ -1122,7 +1350,7 @@ function MemberCard({ member, isOwner, onRemove }) {
   return (
     <div className="member-card">
       <div className="member-header">
-        <div className="member-avatar">{member.avatar}</div>
+        <div className="member-avatar" aria-hidden="true">{member.name?.slice(0, 1).toUpperCase() || '?'}</div>
         <div className="member-details">
           <h4 className="member-name">{member.name}</h4>
           <p className="member-email">{member.email}</p>
@@ -1130,55 +1358,87 @@ function MemberCard({ member, isOwner, onRemove }) {
       </div>
 
       <div className="member-role">
-        <span className="role-badge" style={{ background: getRoleColor(member.role) }}>
-          {member.role}
+        <span className="role-badge" style={{ background: getRoleColor(displayRole) }}>
+          {displayRole}
         </span>
       </div>
 
-      {!isOwner && (
-        <button className="remove-member-btn" onClick={() => onRemove(member.id)} title="Remove member">
-          ✕
-        </button>
+      {!isOwner && canManage && (
+        <div className="member-management-actions">
+          <label className="sr-only" htmlFor={`member-role-${member.id}`}>Role for {member.name}</label>
+          <select
+            id={`member-role-${member.id}`}
+            className="form-select"
+            value={member.role.toLowerCase() === 'viewer' ? 'viewer' : 'member'}
+            onChange={(event) => onRoleChange(member.id, event.target.value)}
+          >
+            <option value="member">Member</option>
+            <option value="viewer">Viewer</option>
+          </select>
+          <button className="remove-member-btn" onClick={() => onRemove(member.id)} title="Remove member">
+            ✕
+          </button>
+        </div>
       )}
     </div>
   )
 }
 
-function AddMemberForm({ onAddMember, isOpen, setIsOpen }) {
+function AddMemberForm({ projectId, onInvite, isOpen, setIsOpen }) {
   const [formData, setFormData] = useState({
     email: '',
     role: 'Member',
   })
 
   const [error, setError] = useState('')
+  const [isSaving, setIsSaving] = useState(false)
+  const [matches, setMatches] = useState([])
+  const visibleMatches = isOpen && formData.email.trim().length >= 3 ? matches : []
 
-  const handleSubmit = (e) => {
+  useEffect(() => {
+    const email = formData.email.trim()
+    if (!isOpen || email.length < 3) return undefined
+    const controller = new AbortController()
+    const timeout = window.setTimeout(() => {
+      searchProjectInvitees(projectId, email, controller.signal)
+        .then(setMatches)
+        .catch((searchError) => {
+          if (searchError.name !== 'AbortError') setError(searchError.message)
+        })
+    }, 250)
+    return () => {
+      window.clearTimeout(timeout)
+      controller.abort()
+    }
+  }, [formData.email, isOpen, projectId])
+
+  const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
 
-    // Basic email validation
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
     if (!emailRegex.test(formData.email)) {
       setError('Please enter a valid email address')
       return
     }
 
-    onAddMember({
-      email: formData.email,
-      role: formData.role,
-    })
-
-    setFormData({
-      email: '',
-      role: 'Member',
-    })
-    setIsOpen(false)
+    setIsSaving(true)
+    try {
+      await onInvite({ email: formData.email, role: formData.role })
+      setFormData({ email: '', role: 'Member' })
+      setMatches([])
+      setIsOpen(false)
+    } catch (saveError) {
+      setError(saveError.message)
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   return (
     <div className="add-member-container">
       {!isOpen ? (
-        <button className="add-member-button" onClick={() => setIsOpen(true)}>
+        <button type="button" className="button button-primary add-member-button" onClick={() => setIsOpen(true)}>
           + Add Member
         </button>
       ) : (
@@ -1186,36 +1446,53 @@ function AddMemberForm({ onAddMember, isOpen, setIsOpen }) {
           <div className="form-row">
             <input
               type="email"
+              aria-label="Invitee email address"
               className="form-input"
               placeholder="Email address *"
               value={formData.email}
-              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+              onChange={(e) => {
+                setError('')
+                setFormData({ ...formData, email: e.target.value })
+              }}
               required
               autoFocus
             />
           </div>
 
+          {visibleMatches.length > 0 && (
+            <ul className="invite-search-results" aria-label="Registered users">
+              {visibleMatches.map((candidate) => (
+                <li key={candidate.id}>
+                  <button type="button" onClick={() => setFormData((current) => ({ ...current, email: candidate.email }))}>
+                    <strong>{candidate.name}</strong><span>{candidate.email}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
           <div className="form-row">
+            <label className="sr-only" htmlFor={`invite-role-${projectId}`}>Invitation role</label>
             <select
+              id={`invite-role-${projectId}`}
               className="form-select"
               value={formData.role}
               onChange={(e) => setFormData({ ...formData, role: e.target.value })}
             >
               <option value="Member">Member</option>
-              <option value="Admin">Admin</option>
               <option value="Viewer">Viewer</option>
             </select>
           </div>
 
-          {error && <div className="form-error">{error}</div>}
+          {error && <div className="form-error" role="alert">{error}</div>}
 
           <div className="form-row form-actions">
-            <button type="submit" className="primary-button">
-              Add Member
+            <button type="submit" className="button button-primary" disabled={isSaving}>
+              {isSaving ? 'Adding…' : 'Add Member'}
             </button>
             <button
               type="button"
-              className="secondary-button"
+              className="button button-secondary"
               onClick={() => {
                 setIsOpen(false)
                 setError('')
@@ -1231,91 +1508,91 @@ function AddMemberForm({ onAddMember, isOpen, setIsOpen }) {
 }
 
 // Global members state indexed by projectId
-let membersState = {}
-
-function MembersSection({ projectId, project }) {
-  // Initialize members for this project if not exists
-  if (!membersState[projectId]) {
-    const baseMembers = [
-      {
-        id: 1,
-        projectId,
-        name: 'You',
-        email: 'you@example.com',
-        role: 'Owner',
-        avatar: '👤',
-      },
-    ]
-
-    // Add team members only for Group projects
-    if (project.type === 'Group') {
-      baseMembers.push(
-        {
-          id: 2,
-          projectId,
-          name: 'Alex Chen',
-          email: 'alex.chen@example.com',
-          role: 'Admin',
-          avatar: '👨‍💻',
-        },
-        {
-          id: 3,
-          projectId,
-          name: 'Sarah Williams',
-          email: 'sarah.williams@example.com',
-          role: 'Member',
-          avatar: '👩‍💼',
-        },
-        {
-          id: 4,
-          projectId,
-          name: 'Mahathi Reddy',
-          email: 'mahathi.reddy@example.com',
-          role: 'Member',
-          avatar: '👨‍🎨',
-        },
-        {
-          id: 5,
-          projectId,
-          name: 'Emma Thompson',
-          email: 'emma.thompson@example.com',
-          role: 'Viewer',
-          avatar: '👩‍🔬',
-        }
-      )
-    }
-
-    membersState[projectId] = baseMembers
-    membersState[projectId] = readProjectStorage(STORAGE_KEYS.members, projectId, membersState[projectId])
-  }
-
-  const [members, setMembers] = useState(membersState[projectId])
+function MembersSection({ projectId, project, isProjectOwner }) {
+  const [members, setMembers] = useState([])
+  const [pendingInvitations, setPendingInvitations] = useState([])
   const [isFormOpen, setIsFormOpen] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [memberToRemove, setMemberToRemove] = useState(null)
+  const [isRemoving, setIsRemoving] = useState(false)
+  const [updatingMemberId, setUpdatingMemberId] = useState(null)
+  const notify = useToast()
 
-  const handleAddMember = (memberData) => {
-    const newMember = {
-      id: Math.max(...members.map((m) => m.id), 0) + 1,
-      projectId,
-      name: memberData.email.split('@')[0], // Use email prefix as initial name
-      email: memberData.email,
-      role: memberData.role,
-      avatar: '👤', // Default avatar
-    }
-    const updatedMembers = [...members, newMember]
-    setMembers(updatedMembers)
-    membersState[projectId] = updatedMembers
-    writeProjectStorage(STORAGE_KEYS.members, projectId, updatedMembers)
+  useEffect(() => {
+    const controller = new AbortController()
+    Promise.all([
+      getMembers(projectId, controller.signal),
+      isProjectOwner ? getProjectInvitations(projectId, controller.signal) : Promise.resolve([]),
+    ])
+      .then(([loadedMembers, loadedInvitations]) => {
+        const owner = {
+          id: `owner-${project.owner_id}`,
+          projectId,
+          name: project.owner?.name || 'Project owner',
+          email: project.owner?.email || '',
+          role: 'Owner',
+          avatar: '👤',
+        }
+        setMembers([
+          owner,
+          ...loadedMembers.filter((member) => member.user_id !== project.owner_id).map((member) => ({
+            id: member.id,
+            projectId,
+            name: member.name,
+            email: member.email,
+            role: member.role.toLowerCase() === 'viewer' ? 'viewer' : 'member',
+            avatar: '👤',
+          })),
+        ])
+        setPendingInvitations(loadedInvitations)
+      })
+      .catch((loadError) => {
+        if (loadError.name !== 'AbortError') setError(loadError.message)
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setIsLoading(false)
+      })
+    return () => controller.abort()
+  }, [projectId, project.owner_id, project.owner?.email, project.owner?.name, isProjectOwner])
+
+  const handleInviteMember = async (memberData) => {
+    const invitation = await inviteProjectUser(projectId, memberData.email, memberData.role)
+    setPendingInvitations((current) => [
+      invitation,
+      ...current.filter((item) => item.id !== invitation.id),
+    ])
+    notify('Project invitation sent')
   }
 
-  const handleRemoveMember = (memberId) => {
-    // Don't allow removing the owner
-    const member = members.find((m) => m.id === memberId)
-    if (member?.role === 'Owner') return
+  const handleRoleChange = async (memberId, role) => {
+    setUpdatingMemberId(memberId)
+    try {
+      const updated = await updateMemberRole(memberId, role)
+      setMembers((current) => current.map((member) => member.id === memberId ? { ...member, role: updated.role } : member))
+      notify('Member role updated')
+    } catch (updateError) {
+      setError(updateError.message)
+      notify(updateError.message, 'error')
+    } finally {
+      setUpdatingMemberId(null)
+    }
+  }
 
-    const updatedMembers = members.filter((m) => m.id !== memberId)
-    setMembers(updatedMembers)
-    membersState[projectId] = updatedMembers
-    writeProjectStorage(STORAGE_KEYS.members, projectId, updatedMembers)
+  const handleRemoveMember = async () => {
+    if (!memberToRemove) return
+    setIsRemoving(true)
+    try {
+      await removeMember(memberToRemove.id)
+      setMembers((current) => current.filter((member) => member.id !== memberToRemove.id))
+      setMemberToRemove(null)
+      notify('Member removed')
+    } catch (removeError) {
+      setError(removeError.message)
+      notify(removeError.message, 'error')
+    } finally {
+      setIsRemoving(false)
+    }
   }
 
   const owner = members.find((m) => m.role === 'Owner')
@@ -1323,26 +1600,28 @@ function MembersSection({ projectId, project }) {
 
   return (
     <div className="section-content members-section">
+      {error && <ErrorState title="Members couldn't be updated" message={error} />}
       <div className="members-header">
         <div className="members-info">
           <h3>Project Members</h3>
-          <p className="members-subtitle">{members.length} member{members.length !== 1 ? 's' : ''}</p>
+          <p className="members-subtitle">{isLoading ? 'Loading members…' : `${members.length} member${members.length !== 1 ? 's' : ''}`}</p>
         </div>
-        {project.type === 'Group' && (
-          <AddMemberForm onAddMember={handleAddMember} isOpen={isFormOpen} setIsOpen={setIsFormOpen} />
+        {isProjectOwner && project.type !== 'Individual' && (
+          <AddMemberForm projectId={projectId} onInvite={handleInviteMember} isOpen={isFormOpen} setIsOpen={setIsFormOpen} />
         )}
       </div>
 
-      {/* Project Owner Section */}
+      {isLoading ? <SkeletonCards count={2} /> : (
+      <>
       <div className="members-section-group">
         <h4 className="group-title">Project Owner</h4>
         {owner && (
-          <MemberCard member={owner} isOwner={true} onRemove={handleRemoveMember} />
+          <MemberCard member={owner} isOwner={true} canManage={false} />
         )}
       </div>
 
       {/* Team Members Section */}
-      {project.type === 'Group' ? (
+      {project.type !== 'Individual' ? (
         <div className="members-section-group">
           <h4 className="group-title">Team Members</h4>
           {teamMembers.length === 0 ? (
@@ -1356,7 +1635,9 @@ function MembersSection({ projectId, project }) {
                   key={member.id}
                   member={member}
                   isOwner={false}
-                  onRemove={handleRemoveMember}
+                  canManage={isProjectOwner && updatingMemberId !== member.id}
+                  onRoleChange={handleRoleChange}
+                  onRemove={(memberId) => setMemberToRemove(members.find((member) => member.id === memberId))}
                 />
               ))}
             </div>
@@ -1367,18 +1648,50 @@ function MembersSection({ projectId, project }) {
           <h4 className="group-title">Team Members</h4>
           <div className="individual-project-notice">
             <span className="notice-icon">👤</span>
-            <p className="notice-text">This is an individual project. You are the sole owner and member.</p>
+            <p className="notice-text">This is an individual project and currently has no additional members.</p>
           </div>
         </div>
       )}
+      {isProjectOwner && pendingInvitations.length > 0 && (
+        <div className="members-section-group">
+          <h4 className="group-title">Pending invitations</h4>
+          <div className="members-list">
+            {pendingInvitations.map((invitation) => (
+              <div className="member-card pending-invitation-card" key={invitation.id}>
+                <div className="member-header">
+                  <div className="member-avatar" aria-hidden="true">✉</div>
+                  <div>
+                    <p className="member-name">Invitation pending</p>
+                    <p className="member-email">{invitation.invitee_email} · {invitation.role} · {formatLocalDateTime(invitation.created_at)}</p>
+                  </div>
+                </div>
+                <span className="role-badge pending-role">Pending</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      </>
+      )}
+      {memberToRemove && <ConfirmDialog title="Remove project member?" description={`This will remove ${memberToRemove.name} from this project.`} isPending={isRemoving} onCancel={() => setMemberToRemove(null)} onConfirm={handleRemoveMember} />}
     </div>
   )
 }
 
-function AnnouncementCard({ announcement, isOwner, onDelete }) {
+function AnnouncementCard({
+  announcement,
+  onDelete,
+  onEdit,
+  canManage,
+  isEditing,
+  editData,
+  setEditData,
+  onSaveEdit,
+  onCancelEdit,
+  isSaving,
+}) {
   const formatDate = (dateString) => {
-    const date = new Date(dateString)
-    return date.toLocaleDateString('en-US', {
+    return formatLocalDateTime(dateString, {
       year: 'numeric',
       month: 'long',
       day: 'numeric',
@@ -1387,45 +1700,91 @@ function AnnouncementCard({ announcement, isOwner, onDelete }) {
     })
   }
 
+  if (isEditing) {
+    return (
+      <form className="announcement-card announcement-edit-form" onSubmit={(event) => {
+        event.preventDefault()
+        onSaveEdit()
+      }}>
+        <label className="form-group">
+          Title
+          <input
+            className="form-input"
+            value={editData.title}
+            onChange={(event) => setEditData((current) => ({ ...current, title: event.target.value }))}
+            maxLength={200}
+            required
+          />
+        </label>
+        <label className="form-group">
+          Message
+          <textarea
+            className="form-textarea"
+            value={editData.message}
+            onChange={(event) => setEditData((current) => ({ ...current, message: event.target.value }))}
+            maxLength={50000}
+            rows={4}
+            required
+          />
+        </label>
+        <div className="form-row form-actions">
+          <button type="submit" className="button button-primary" disabled={isSaving}>{isSaving ? 'Saving…' : 'Save announcement'}</button>
+          <button type="button" className="button button-secondary" onClick={onCancelEdit} disabled={isSaving}>Cancel</button>
+        </div>
+      </form>
+    )
+  }
+
   return (
     <div className="announcement-card">
       <div className="announcement-header">
         <h3 className="announcement-title">{announcement.title}</h3>
-        {isOwner && (
+        {canManage && <div className="announcement-actions">
           <button
-            className="delete-announcement-btn"
+            type="button"
+            className="button button-secondary"
+            onClick={() => onEdit(announcement)}
+            aria-label={`Edit ${announcement.title}`}
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            className="button button-danger delete-announcement-btn"
             onClick={() => onDelete(announcement.id)}
             title="Delete announcement"
+            aria-label={`Delete ${announcement.title}`}
           >
-            ✕
+            Delete
           </button>
-        )}
+        </div>}
       </div>
 
       <p className="announcement-message">{announcement.message}</p>
 
       <div className="announcement-footer">
-        <span className="announcement-date">{formatDate(announcement.createdAt)}</span>
+        <span className="announcement-date">Posted by {announcement.creatorName} · {formatDate(announcement.createdAt)}</span>
         <span className="announcement-badge">📢 Announcement</span>
       </div>
     </div>
   )
 }
 
-function AnnouncementForm({ onAddAnnouncement, isOpen, setIsOpen }) {
+function AnnouncementForm({ onAddAnnouncement, isOpen, setIsOpen, isSaving, error }) {
   const [formData, setFormData] = useState({
     title: '',
     message: '',
   })
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     if (!formData.title.trim() || !formData.message.trim()) return
 
-    onAddAnnouncement({
+    const saved = await onAddAnnouncement({
       title: formData.title,
       message: formData.message,
     })
+    if (!saved) return
 
     setFormData({
       title: '',
@@ -1437,7 +1796,7 @@ function AnnouncementForm({ onAddAnnouncement, isOpen, setIsOpen }) {
   return (
     <div className="announcement-form-container">
       {!isOpen ? (
-        <button className="post-announcement-button" onClick={() => setIsOpen(true)}>
+        <button type="button" className="button button-primary post-announcement-button" onClick={() => setIsOpen(true)}>
           📢 Post Announcement
         </button>
       ) : (
@@ -1465,13 +1824,14 @@ function AnnouncementForm({ onAddAnnouncement, isOpen, setIsOpen }) {
             />
           </div>
 
+          {error && <div className="form-error" role="alert">{error}</div>}
           <div className="form-row form-actions">
-            <button type="submit" className="primary-button">
-              Post Announcement
+            <button type="submit" className="button button-primary" disabled={isSaving}>
+              {isSaving ? 'Posting…' : 'Post Announcement'}
             </button>
             <button
               type="button"
-              className="secondary-button"
+              className="button button-secondary"
               onClick={() => setIsOpen(false)}
             >
               Cancel
@@ -1484,110 +1844,150 @@ function AnnouncementForm({ onAddAnnouncement, isOpen, setIsOpen }) {
 }
 
 // Global announcements state indexed by projectId
-let announcementsState = {}
-
-function AnnouncementsSection({ projectId, project }) {
-  // Initialize announcements for this project if not exists
-  if (!announcementsState[projectId]) {
-    announcementsState[projectId] = [
-      {
-        id: 1,
-        projectId,
-        title: 'Project Kick-off Meeting Scheduled',
-        message:
-          'We are excited to announce the official project kick-off meeting. All team members are required to attend. The meeting will cover project goals, timeline, and team responsibilities. Meeting details will be sent via email.',
-        createdAt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 2,
-        projectId,
-        title: 'Database Migration Complete',
-        message:
-          'The database migration has been successfully completed. All data has been transferred to the new PostgreSQL instance. Performance improvements are already noticeable. Thank you for your patience during this maintenance.',
-        createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 3,
-        projectId,
-        title: 'New Sprint Starting Tomorrow',
-        message:
-          'Sprint 3 begins tomorrow with a new set of features. Please review the sprint board and make sure you understand your assigned tasks. Daily stand-ups will continue at 10 AM EST. Good luck team!',
-        createdAt: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 4,
-        projectId,
-        title: 'Maintenance Window Scheduled for Aug 31',
-        message:
-          'A scheduled maintenance window has been planned for August 31, 2026 from 2:00 PM to 4:00 PM EST. The system will be offline during this time. Please plan accordingly and save your work.',
-        createdAt: new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString(),
-      },
-    ]
-    announcementsState[projectId] = readProjectStorage(
-      STORAGE_KEYS.announcements,
-      projectId,
-      announcementsState[projectId]
-    )
-  }
-
-  const [announcements, setAnnouncements] = useState(announcementsState[projectId])
+function AnnouncementsSection({ projectId, canWrite, isProjectOwner, currentUserId }) {
+  const [announcements, setAnnouncements] = useState([])
   const [isFormOpen, setIsFormOpen] = useState(false)
-  const isOwner = true // In a real app, this would check actual ownership
+  const [isLoading, setIsLoading] = useState(true)
+  const [isSaving, setIsSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [announcementToDelete, setAnnouncementToDelete] = useState(null)
+  const [isDeleting, setIsDeleting] = useState(false)
+  const [editingAnnouncementId, setEditingAnnouncementId] = useState(null)
+  const [editData, setEditData] = useState({ title: '', message: '' })
+  const notify = useToast()
 
-  const handleAddAnnouncement = (announcementData) => {
-    const newAnnouncement = {
-      id: Math.max(...announcements.map((a) => a.id), 0) + 1,
-      projectId,
-      ...announcementData,
-      createdAt: new Date().toISOString(),
+  useEffect(() => {
+    const controller = new AbortController()
+    getAnnouncements(projectId, controller.signal)
+      .then((loaded) => setAnnouncements(loaded.map((item) => ({
+        id: item.id,
+        projectId,
+        userId: item.user_id,
+        creatorName: item.creator_name,
+        title: item.title,
+        message: item.content,
+        createdAt: item.created_at,
+      }))))
+      .catch((loadError) => {
+        if (loadError.name !== 'AbortError') setError(loadError.message)
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setIsLoading(false)
+      })
+    return () => controller.abort()
+  }, [projectId])
+
+  const handleAddAnnouncement = async (announcementData) => {
+    setIsSaving(true)
+    setError('')
+    try {
+      const created = await createAnnouncement(projectId, {
+        title: announcementData.title,
+        content: announcementData.message,
+      })
+      setAnnouncements((current) => [...current, {
+        id: created.id,
+        projectId,
+        userId: created.user_id,
+        creatorName: created.creator_name,
+        title: created.title,
+        message: created.content,
+        createdAt: created.created_at,
+      }])
+      notify('Announcement posted')
+      return true
+    } catch (saveError) {
+      setError(saveError.message)
+      notify(saveError.message, 'error')
+      return false
+    } finally {
+      setIsSaving(false)
     }
-    const updatedAnnouncements = [...announcements, newAnnouncement]
-    setAnnouncements(updatedAnnouncements)
-    announcementsState[projectId] = updatedAnnouncements
-    writeProjectStorage(STORAGE_KEYS.announcements, projectId, updatedAnnouncements)
   }
 
-  const handleDeleteAnnouncement = (announcementId) => {
-    const updatedAnnouncements = announcements.filter((a) => a.id !== announcementId)
-    setAnnouncements(updatedAnnouncements)
-    announcementsState[projectId] = updatedAnnouncements
-    writeProjectStorage(STORAGE_KEYS.announcements, projectId, updatedAnnouncements)
+  const handleEditAnnouncement = (announcement) => {
+    setEditingAnnouncementId(announcement.id)
+    setEditData({ title: announcement.title, message: announcement.message })
+    setError('')
+  }
+
+  const handleSaveAnnouncementEdit = async () => {
+    if (!editingAnnouncementId) return
+    setIsSaving(true)
+    setError('')
+    try {
+      const updated = await updateAnnouncement(editingAnnouncementId, {
+        title: editData.title.trim(),
+        content: editData.message.trim(),
+      })
+      setAnnouncements((current) => current.map((item) => item.id === updated.id
+        ? { ...item, title: updated.title, message: updated.content }
+        : item))
+      setEditingAnnouncementId(null)
+      notify('Announcement updated')
+    } catch (saveError) {
+      setError(saveError.message)
+      notify(saveError.message, 'error')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  const handleDeleteAnnouncement = async () => {
+    if (!announcementToDelete) return
+    setIsDeleting(true)
+    try {
+      await deleteAnnouncement(announcementToDelete.id)
+      setAnnouncements((current) => current.filter((item) => item.id !== announcementToDelete.id))
+      setAnnouncementToDelete(null)
+      notify('Announcement deleted')
+    } catch (deleteError) {
+      setError(deleteError.message)
+      notify(deleteError.message, 'error')
+    } finally {
+      setIsDeleting(false)
+    }
   }
 
   return (
     <div className="section-content announcements-section">
+      {error && <ErrorState title="Announcements couldn't be updated" message={error} />}
       <div className="announcements-header">
         <div className="announcements-info">
           <h3>Project Announcements</h3>
-          <p className="announcements-subtitle">{announcements.length} announcement{announcements.length !== 1 ? 's' : ''}</p>
+          <p className="announcements-subtitle">{isLoading ? 'Loading announcements…' : `${announcements.length} announcement${announcements.length !== 1 ? 's' : ''}`}</p>
         </div>
-        {isOwner && (
-          <AnnouncementForm
-            onAddAnnouncement={handleAddAnnouncement}
-            isOpen={isFormOpen}
-            setIsOpen={setIsFormOpen}
-          />
-        )}
+        {canWrite && <AnnouncementForm
+          onAddAnnouncement={handleAddAnnouncement}
+          isOpen={isFormOpen}
+          setIsOpen={setIsFormOpen}
+          isSaving={isSaving}
+          error={error}
+        />}
       </div>
 
-      {announcements.length === 0 ? (
-        <div className="empty-state">
-          <span className="empty-icon">📢</span>
-          <h3>No announcements yet</h3>
-          <p>Share important updates with your team</p>
-        </div>
+      {isLoading ? <SkeletonCards count={2} /> : announcements.length === 0 && !error ? (
+        <EmptyState icon="bell" title="No announcements yet" description="Share important updates with your team." />
       ) : (
         <div className="announcements-list">
           {announcements.map((announcement) => (
             <AnnouncementCard
               key={announcement.id}
               announcement={announcement}
-              isOwner={isOwner}
-              onDelete={handleDeleteAnnouncement}
+              onDelete={(announcementId) => setAnnouncementToDelete(announcements.find((item) => item.id === announcementId))}
+              onEdit={handleEditAnnouncement}
+              canManage={isProjectOwner || announcement.userId === currentUserId}
+              isEditing={editingAnnouncementId === announcement.id}
+              editData={editData}
+              setEditData={setEditData}
+              onSaveEdit={handleSaveAnnouncementEdit}
+              onCancelEdit={() => setEditingAnnouncementId(null)}
+              isSaving={isSaving}
             />
           ))}
         </div>
       )}
+      {announcementToDelete && <ConfirmDialog title="Delete announcement?" description={`This will permanently delete “${announcementToDelete.title}”.`} isPending={isDeleting} onCancel={() => setAnnouncementToDelete(null)} onConfirm={handleDeleteAnnouncement} />}
     </div>
   )
 }
@@ -1595,32 +1995,61 @@ function AnnouncementsSection({ projectId, project }) {
 function SettingsSection({ project, onUpdate, onDelete }) {
   const [formData, setFormData] = useState({
     name: project.name,
-    description: project.description,
+    description: project.description || '',
     type: project.type,
-    deadline: project.deadline,
+    category: project.category || 'General',
+    start_date: project.start_date || '',
+    deadline: project.deadline || '',
     status: formatProjectStatus(project.status),
   })
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
+  const [isSaving, setIsSaving] = useState(false)
+  const [isDeleting, setIsDeleting] = useState(false)
+  const [error, setError] = useState('')
+  const notify = useToast()
 
   const handleChange = (e) => {
     const { name, value } = e.target
     setFormData((previous) => ({ ...previous, [name]: value }))
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
-    if (!formData.name.trim() || !formData.deadline.trim()) return
+    setIsSaving(true)
+    setError('')
+    try {
+      await onUpdate({
+        ...formData,
+        name: formData.name.trim(),
+        description: formData.description.trim(),
+        category: formData.category.trim(),
+        start_date: formData.start_date || null,
+        deadline: formData.deadline || null,
+      })
+      notify('Project settings saved')
+    } catch (saveError) {
+      setError(saveError.message)
+      notify(saveError.message, 'error')
+    } finally {
+      setIsSaving(false)
+    }
+  }
 
-    onUpdate({
-      ...formData,
-      name: formData.name.trim(),
-      description: formData.description.trim(),
-      deadline: formData.deadline.trim(),
-    })
+  const handleDelete = async () => {
+    setIsDeleting(true)
+    setError('')
+    try {
+      await onDelete()
+    } catch (deleteError) {
+      setError(deleteError.message)
+      notify(deleteError.message, 'error')
+      setIsDeleting(false)
+    }
   }
 
   return (
     <div className="section-content settings-section">
+      {error && <ErrorState title="Project settings couldn't be updated" message={error} />}
       <div className="settings-header">
         <div>
           <h3>Project Settings</h3>
@@ -1663,11 +2092,16 @@ function SettingsSection({ project, onUpdate, onDelete }) {
               value={formData.type}
               onChange={handleChange}
             >
+              {!['Individual', 'Group'].includes(formData.type) && <option value={formData.type}>{formData.type}</option>}
               <option value="Individual">Individual</option>
               <option value="Group">Group</option>
             </select>
           </div>
 
+          <div className="form-group">
+            <label htmlFor="settings-category">Category</label>
+            <input id="settings-category" name="category" className="form-input" value={formData.category} onChange={handleChange} maxLength="80" required />
+          </div>
           <div className="form-group">
             <label htmlFor="settings-status">Project Status</label>
             <select
@@ -1678,6 +2112,7 @@ function SettingsSection({ project, onUpdate, onDelete }) {
               onChange={handleChange}
             >
               <option value="Planning">Planning</option>
+              <option value="Active">Active</option>
               <option value="In Progress">In Progress</option>
               <option value="Completed">Completed</option>
               <option value="On Hold">On Hold</option>
@@ -1685,21 +2120,20 @@ function SettingsSection({ project, onUpdate, onDelete }) {
           </div>
         </div>
 
-        <div className="form-group">
-          <label htmlFor="settings-deadline">Deadline</label>
-          <input
-            id="settings-deadline"
-            name="deadline"
-            className="form-input"
-            value={formData.deadline}
-            onChange={handleChange}
-            required
-          />
+        <div className="settings-form-grid">
+          <div className="form-group">
+            <label htmlFor="settings-start-date">Start date</label>
+            <input id="settings-start-date" name="start_date" className="form-input" type="date" value={formData.start_date} onChange={handleChange} />
+          </div>
+          <div className="form-group">
+            <label htmlFor="settings-deadline">Deadline</label>
+            <input id="settings-deadline" name="deadline" className="form-input" type="date" min={formData.start_date || undefined} value={formData.deadline} onChange={handleChange} />
+          </div>
         </div>
 
         <div className="settings-actions">
-          <button type="submit" className="primary-button">
-            Save Changes
+          <button type="submit" className="primary-button" disabled={isSaving}>
+            {isSaving ? 'Saving…' : 'Save Changes'}
           </button>
         </div>
       </form>
@@ -1718,99 +2152,102 @@ function SettingsSection({ project, onUpdate, onDelete }) {
         </button>
       </div>
 
-      {isDeleteDialogOpen && (
-        <div className="modal-overlay" onClick={() => setIsDeleteDialogOpen(false)}>
-          <div className="modal-content delete-confirmation" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>Delete project?</h2>
-              <button
-                className="modal-close"
-                onClick={() => setIsDeleteDialogOpen(false)}
-                aria-label="Close confirmation dialog"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="delete-confirmation-body">
-              <p>
-                This will permanently delete <strong>{project.name}</strong> and all associated
-                tasks, messages, notes, files, members, and announcements.
-              </p>
-              <div className="modal-actions">
-                <button
-                  type="button"
-                  className="button-secondary"
-                  onClick={() => setIsDeleteDialogOpen(false)}
-                >
-                  Cancel
-                </button>
-                <button type="button" className="delete-project-button" onClick={onDelete}>
-                  Delete Project
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {isDeleteDialogOpen && <ConfirmDialog
+        title="Delete project?"
+        description={`This will permanently delete ${project.name} and its workspace data.`}
+        confirmLabel="Delete project"
+        isPending={isDeleting}
+        onCancel={() => setIsDeleteDialogOpen(false)}
+        onConfirm={handleDelete}
+      />}
     </div>
   )
 }
 
 const SECTIONS = [
-  { id: 'overview', label: 'Overview', icon: '📊' },
-  { id: 'tasks', label: 'Tasks', icon: '✓' },
-  { id: 'members', label: 'Members', icon: '👥' },
-  { id: 'discussion', label: 'Chat', icon: '💬' },
-  { id: 'notes', label: 'Notes', icon: '📝' },
-  { id: 'files', label: 'Files', icon: '📁' },
-  { id: 'announcements', label: 'Announcements', icon: '📢' },
-  { id: 'settings', label: 'Settings', icon: '⚙️' },
+  { id: 'overview', label: 'Overview', icon: 'grid' },
+  { id: 'activity', label: 'Activity', icon: 'activity' },
+  { id: 'tasks', label: 'Tasks', icon: 'check' },
+  { id: 'members', label: 'Members', icon: 'users' },
+  { id: 'discussion', label: 'Chat', icon: 'message' },
+  { id: 'notes', label: 'Notes', icon: 'note' },
+  { id: 'files', label: 'Files', icon: 'file' },
+  { id: 'announcements', label: 'Announcements', icon: 'bell' },
+  { id: 'settings', label: 'Settings', icon: 'settings' },
 ]
 
 function ProjectWorkspace() {
   const { projectId } = useParams()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requestedSection = searchParams.get('section')
+  const { user: currentUser } = useAuth()
   const [project, setProject] = useState(null)
+  const [projectRole, setProjectRole] = useState('')
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const [activeSection, setActiveSection] = useState('overview')
+  const [loadedProjectId, setLoadedProjectId] = useState('')
+  const [loadVersion, setLoadVersion] = useState(0)
   const [projectProgress, setProjectProgress] = useState(project?.progress || 0)
 
   useEffect(() => {
     const controller = new AbortController()
-    setIsLoading(true)
-    setActiveSection('overview')
+    const loadProject = async () => {
+      try {
+        const nextProject = await getProject(projectId, controller.signal)
+        const nextRole = nextProject.owner_id === currentUser.id
+          ? 'owner'
+          : (await getMembers(projectId, controller.signal))
+            .find((member) => member.user_id === currentUser.id)?.role?.toLowerCase()
+        if (!nextRole) throw new Error('You no longer have access to this project.')
 
-    getProject(projectId, controller.signal)
-      .then((nextProject) => {
         setProject({
           ...nextProject,
           accent: nextProject.accent || '#7c3aed',
-          members: nextProject.members ?? 0,
           type: nextProject.type || 'Project',
         })
+        setProjectRole(nextRole)
         setProjectProgress(nextProject.progress || 0)
         setLoadError('')
-      })
-      .catch((error) => {
+      } catch (error) {
         if (error.name !== 'AbortError') {
           setProject(null)
           setLoadError(error.message)
         }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setIsLoading(false)
-      })
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoadedProjectId(projectId)
+          setIsLoading(false)
+        }
+      }
+    }
+
+    loadProject()
 
     return () => controller.abort()
-  }, [projectId])
+  }, [currentUser.id, projectId, loadVersion])
 
-  if (isLoading) {
+  useEffect(() => {
+    if (isLoading || loadedProjectId !== projectId || !project) return
+    const requestedIsVisible = SECTIONS.some((section) => section.id === requestedSection)
+      && (requestedSection !== 'settings' || projectRole === 'owner')
+    if (requestedSection && !requestedIsVisible) {
+      setSearchParams((current) => {
+        const next = new URLSearchParams(current)
+        next.delete('section')
+        return next
+      }, { replace: true })
+    }
+  }, [isLoading, loadedProjectId, project, projectId, projectRole, requestedSection, setSearchParams])
+
+  const handleProgressUpdate = useCallback((newProgress) => {
+    setProjectProgress(newProgress)
+  }, [])
+
+  if (isLoading || loadedProjectId !== projectId) {
     return (
       <div className="workspace-page">
-        <div className="project-not-found">
-          <p>Loading project workspace...</p>
-        </div>
+        <SkeletonCards count={1} />
       </div>
     )
   }
@@ -1819,52 +2256,69 @@ function ProjectWorkspace() {
     return (
       <div className="workspace-page">
         <div className="project-not-found">
-          <h2>Project not found</h2>
-          <p>{loadError || "The project you're looking for doesn't exist."}</p>
-          <button className="primary-button" onClick={() => navigate('/')}>
-            Back to Dashboard
+          <h2>Project unavailable</h2>
+          <ErrorState message={loadError || 'The project could not be found.'} onRetry={() => {
+            setLoadedProjectId('')
+            setLoadVersion((version) => version + 1)
+          }} />
+          <button className="button button-secondary" onClick={() => navigate('/projects')}>
+            Back to Projects
           </button>
         </div>
       </div>
     )
   }
 
-  const handleProgressUpdate = (newProgress) => {
-    setProjectProgress(newProgress)
+  const handleProjectUpdate = async (updates) => {
+    const statusMap = {
+      Planning: 'planning',
+      Active: 'active',
+      'In Progress': 'in_progress',
+      Completed: 'completed',
+      'On Hold': 'on_hold',
+    }
+    const updated = await updateProject(project.id, {
+      name: updates.name,
+      description: updates.description,
+      type: updates.type,
+      category: updates.category,
+      start_date: updates.start_date || null,
+      status: statusMap[updates.status] || updates.status,
+      deadline: updates.deadline || null,
+    })
+    setProject((currentProject) => ({ ...currentProject, ...updated }))
   }
 
-  const handleProjectUpdate = (updates) => {
-    setProject((currentProject) => ({ ...currentProject, ...updates, progress: projectProgress }))
-  }
-
-  const handleProjectDelete = () => {
-    const relatedStorageKeys = [
-      STORAGE_KEYS.tasks,
-      STORAGE_KEYS.discussions,
-      STORAGE_KEYS.notes,
-      STORAGE_KEYS.files,
-      STORAGE_KEYS.members,
-      STORAGE_KEYS.announcements,
-    ]
-    relatedStorageKeys.forEach((key) => removeProjectStorage(key, project.id))
-
-    delete tasksState[project.id]
-    delete discussionState[project.id]
-    delete notesState[project.id]
-    delete filesState[project.id]
-    delete membersState[project.id]
-    delete announcementsState[project.id]
-    navigate('/')
+  const handleProjectDelete = async () => {
+    await deleteProject(project.id)
+    navigate('/projects')
   }
 
   const projectStatus = formatProjectStatus(project.status)
+  const isProjectOwner = projectRole === 'owner'
+  const canWrite = projectRole !== 'viewer'
+  const visibleSections = SECTIONS.filter((section) => section.id !== 'settings' || isProjectOwner)
+  const requestedIsVisible = visibleSections.some((section) => section.id === requestedSection)
+  const activeSection = requestedIsVisible ? requestedSection : 'overview'
+  const handleSectionChange = (section) => {
+    if (!visibleSections.some((item) => item.id === section)) return
+    if (requestedSection === section || (!requestedSection && section === 'overview')) return
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current)
+      if (section === 'overview') next.delete('section')
+      else next.set('section', section)
+      return next
+    })
+  }
 
   const renderSection = () => {
     switch (activeSection) {
       case 'overview':
-        return <OverviewSection key={project.id} project={{ ...project, progress: projectProgress }} />
+        return <OverviewSection key={project.id} project={{ ...project, progress: projectProgress }} onProgressUpdate={handleProgressUpdate} onViewActivity={() => handleSectionChange('activity')} />
+      case 'activity':
+        return <ActivitySection key={project.id} projectId={project.id} />
       case 'discussion':
-        return <DiscussionSection key={project.id} projectId={project.id} project={project} />
+        return <DiscussionSection key={project.id} projectId={project.id} canWrite={canWrite} />
       case 'tasks':
         return (
           <TasksSection
@@ -1872,17 +2326,19 @@ function ProjectWorkspace() {
             projectId={project.id}
             project={project}
             onProgressUpdate={handleProgressUpdate}
+            canWrite={canWrite}
           />
         )
       case 'notes':
-        return <NotesSection key={project.id} projectId={project.id} project={project} />
+        return <NotesSection key={project.id} projectId={project.id} project={project} canWrite={canWrite} isProjectOwner={isProjectOwner} />
       case 'files':
-        return <FilesSection key={project.id} projectId={project.id} project={project} />
+        return <FilesSection key={project.id} projectId={project.id} project={project} canWrite={canWrite} isProjectOwner={isProjectOwner} currentUserId={currentUser.id} />
       case 'members':
-        return <MembersSection key={project.id} projectId={project.id} project={project} />
+        return <MembersSection key={project.id} projectId={project.id} project={project} isProjectOwner={isProjectOwner} />
       case 'announcements':
-        return <AnnouncementsSection key={project.id} projectId={project.id} project={project} />
+        return <AnnouncementsSection key={project.id} projectId={project.id} project={project} canWrite={canWrite} isProjectOwner={isProjectOwner} currentUserId={currentUser.id} />
       case 'settings':
+        if (!isProjectOwner) return <ErrorState title="Owner permission required" message="Only the project owner can manage these settings." />
         return (
           <SettingsSection
             key={project.id}
@@ -1892,7 +2348,7 @@ function ProjectWorkspace() {
           />
         )
       default:
-        return <OverviewSection key={project.id} project={{ ...project, progress: projectProgress }} />
+        return <OverviewSection key={project.id} project={{ ...project, progress: projectProgress }} onProgressUpdate={handleProgressUpdate} onViewActivity={() => handleSectionChange('activity')} />
     }
   }
 
@@ -1900,8 +2356,8 @@ function ProjectWorkspace() {
     <div className="workspace-page">
       <div className="workspace-header-full">
         <div className="workspace-header-top">
-          <button className="back-button" onClick={() => navigate('/')}>
-            ← Back to Dashboard
+          <button className="back-button" onClick={() => navigate('/projects')}>
+            ← Back to Projects
           </button>
         </div>
 
@@ -1917,8 +2373,7 @@ function ProjectWorkspace() {
               >
                 {projectStatus}
               </span>
-              <span className="badge badge-deadline">📅 {project.deadline || 'No deadline'}</span>
-              <span className="badge badge-members">👥 {project.members ?? 0} members</span>
+              {project.deadline && <span className="badge badge-deadline"><Icon name="calendar" size={14} /> {project.deadline}</span>}
             </div>
           </div>
 
@@ -1942,15 +2397,16 @@ function ProjectWorkspace() {
         </div>
       </div>
 
-      <nav className="workspace-nav">
+      <nav className="workspace-nav" aria-label="Project workspace sections">
         <div className="nav-container">
-          {SECTIONS.map((section) => (
+          {visibleSections.map((section) => (
             <button
               key={section.id}
               className={`nav-item ${activeSection === section.id ? 'active' : ''}`}
-              onClick={() => setActiveSection(section.id)}
+              onClick={() => handleSectionChange(section.id)}
+              aria-current={activeSection === section.id ? 'page' : undefined}
             >
-              <span className="nav-icon">{section.icon}</span>
+              <span className="nav-icon"><Icon name={section.icon} size={16} /></span>
               <span className="nav-label">{section.label}</span>
             </button>
           ))}
