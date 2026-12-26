@@ -8,3 +8,5 @@ venv/
 
 /uploads/
 /.venv311/
+
+/collabspace-local.db*

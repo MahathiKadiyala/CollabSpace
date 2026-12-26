@@ -441,3 +441,14 @@ export async function downloadFile(fileId, retryAfterRefresh = true) {
   }
   return response.blob()
 }
+
+export function getComments(id, signal) {
+  return request('/api/tasks/' + id + '/comments', { signal })
+}
+
+export function postComment(id, content) {
+  return request('/api/tasks/' + id + '/comments', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  })
+}

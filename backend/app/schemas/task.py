@@ -18,6 +18,12 @@ def _normalize_choice(value, allowed):
     return value
 
 
+class ChecklistItem(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    text: str = Field(min_length=1, max_length=160)
+    done: bool = False
+
+
 class TaskCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -28,6 +34,7 @@ class TaskCreate(BaseModel):
     status: Literal["todo", "in_progress", "review", "completed"] = "todo"
     priority: Literal["low", "medium", "high", "urgent"] = "medium"
     deadline: date | None = None
+    checklist: list[ChecklistItem] = Field(default_factory=list, max_length=50)
 
     @field_validator("status", mode="before")
     @classmethod
@@ -49,6 +56,7 @@ class TaskUpdate(BaseModel):
     status: Literal["todo", "in_progress", "review", "completed"] | None = None
     priority: Literal["low", "medium", "high", "urgent"] | None = None
     deadline: date | None = None
+    checklist: list[ChecklistItem] = Field(default_factory=list, max_length=50)
 
     @field_validator("title", mode="before")
     @classmethod
@@ -86,6 +94,7 @@ class TaskResponse(BaseModel):
     status: str
     priority: str
     deadline: date | None
+    checklist: list[ChecklistItem] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 

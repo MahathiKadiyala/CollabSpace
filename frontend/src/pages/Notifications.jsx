@@ -52,10 +52,13 @@ function Notifications() {
       if (!controller.signal.aborted) return loadNotifications(controller.signal)
       return undefined
     })
+    const refresh = () => loadNotifications(controller.signal)
+    window.addEventListener('collabspace:notifications-updated', refresh)
     const timer = window.setInterval(() => {
       if (!controller.signal.aborted) loadNotifications(controller.signal)
     }, 30000)
     return () => {
+      window.removeEventListener('collabspace:notifications-updated', refresh)
       controller.abort()
       window.clearInterval(timer)
     }
@@ -98,7 +101,6 @@ function Notifications() {
         item.kind === 'project_invitation' && item.related_id === invitation.id ? { ...item, is_read: true } : item
       ))
       dispatchNotificationsUpdated()
-      await loadNotifications()
       notify(accept ? `Joined ${invitation.project_name}` : 'Invitation declined')
     } catch (responseError) {
       setError(responseError.message)

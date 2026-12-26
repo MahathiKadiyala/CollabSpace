@@ -7,3 +7,4 @@ uvicorn==0.51.0
 python-multipart==0.0.22
 alembic==1.16.5
 argon2-cffi==25.1.0
+websockets==15.0.1

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { createProject, getProjects } from '../utils/api.js'
 import Icon from '../components/Icon.jsx'
 import ProjectCard from '../components/Projectcard.jsx'
@@ -115,7 +116,8 @@ function Projects() {
   const [sort, setSort] = useState('recent')
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState('')
-  const [isDialogOpen, setIsDialogOpen] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const [isDialogOpen, setIsDialogOpen] = useState(params.get('new') === '1')
 
   const loadProjects = useCallback(async (signal) => {
     try {
@@ -240,7 +242,10 @@ function Projects() {
       {!isLoading && !error && projects.length > 0 && visibleProjects.length > 0 && (
         <p className="results-count">Showing {visibleProjects.length} of {projects.length} projects</p>
       )}
-      {isDialogOpen && <CreateProjectDialog onClose={() => setIsDialogOpen(false)} onCreated={handleCreated} />}
+      {isDialogOpen && <CreateProjectDialog onClose={() => {
+        setIsDialogOpen(false)
+        if (params.has('new')) setParams({}, { replace: true })
+      }} onCreated={handleCreated} />}
     </div>
   )
 }

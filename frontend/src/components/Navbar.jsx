@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { getUnreadNotificationCount } from '../utils/api.js'
 import { useAuth } from '../auth/useAuth.js'
+import { subscribe } from '../utils/live.js'
 import Icon from './Icon.jsx'
 
 const pageTitles = {
@@ -29,14 +30,20 @@ function Navbar({ onMenuClick, isSidebarOpen }) {
         })
     }
     refreshCount()
+    const live = subscribe({}, ({ type }) => {
+      if (type === 'refresh' || type === 'connected') {
+        window.dispatchEvent(new Event('collabspace:notifications-updated'))
+      }
+    })
     const timer = window.setInterval(refreshCount, 30000)
     window.addEventListener('collabspace:notifications-updated', refreshCount)
     return () => {
+      live.close()
       controller.abort()
       window.clearInterval(timer)
       window.removeEventListener('collabspace:notifications-updated', refreshCount)
     }
-  }, [])
+  }, [user?.id])
 
   return (
     <header className="topbar">

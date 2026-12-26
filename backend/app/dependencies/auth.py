@@ -50,6 +50,10 @@ def get_active_session(
         require_csrf(request)
 
     token = request.cookies.get(SESSION_COOKIE_NAME)
+    return authenticate_cookie(token, database)
+
+
+def authenticate_cookie(token: str | None, database: Session) -> AuthenticatedSession:
     if not token:
         raise _unauthorized()
 

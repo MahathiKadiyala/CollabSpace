@@ -156,6 +156,7 @@ function ProjectWorkspace() {
     if (requestedSection === section || (!requestedSection && section === 'overview')) return
     setSearchParams((current) => {
       const next = new URLSearchParams(current)
+      next.delete('thread')
       if (section === 'overview') next.delete('section')
       else next.set('section', section)
       return next
@@ -169,7 +170,7 @@ function ProjectWorkspace() {
       case 'activity':
         return <ActivitySection key={project.id} projectId={project.id} />
       case 'discussion':
-        return <DiscussionSection key={project.id} projectId={project.id} canWrite={canWrite} />
+        return <DiscussionSection owner={project.owner} key={project.id} projectId={project.id} canWrite={canWrite} />
       case 'tasks':
         return (
           <TasksSection

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../../auth/useAuth.js'
-import { createMessage, getMessages } from '../../utils/api.js'
+import { subscribe } from '../../utils/live.js'
+import { createMessage, getMessages, getMembers } from '../../utils/api.js'
 import { EmptyState, ErrorState, SkeletonCards } from '../../components/PageStates.jsx'
 import { useToast } from '../../components/ToastContext.js'
 import { formatLocalDateTime } from '../../utils/datetime.js'
@@ -25,7 +26,7 @@ function MessageBubble({ message, isCurrentUser }) {
 }
 
 // Global discussion state indexed by projectId
-export default function DiscussionSection({ projectId, canWrite }) {
+export default function DiscussionSection({ projectId, canWrite, owner }) {
   const { user: currentUser } = useAuth()
   const [messages, setMessages] = useState([])
   const [inputValue, setInputValue] = useState('')
@@ -33,11 +34,19 @@ export default function DiscussionSection({ projectId, canWrite }) {
   const [isSending, setIsSending] = useState(false)
   const [error, setError] = useState('')
   const notify = useToast()
+  const [online, setOnline] = useState([])
+  const [typing, setTyping] = useState('')
+  const [members, setMembers] = useState([])
+  const channel = useRef(null)
   const latestMessageId = useRef(0)
 
   useEffect(() => {
     const controller = new AbortController()
     let pollTimer
+    let typingTimeout
+    let connected = false
+    getMembers(projectId, controller.signal).then(setMembers).catch(() => {})
+
     const refreshMessages = async (initial = false) => {
       try {
         const loaded = await getMessages(
@@ -60,7 +69,7 @@ export default function DiscussionSection({ projectId, canWrite }) {
           )
           setMessages((current) => {
             const existingIds = new Set(current.map((message) => message.id))
-            return [...current, ...mapped.filter((message) => !existingIds.has(message.id))]
+            return [...current, ...mapped.filter((message) => !existingIds.has(message.id))].sort((a, b) => a.id - b.id)
           })
         }
         setError('')
@@ -71,12 +80,29 @@ export default function DiscussionSection({ projectId, canWrite }) {
       }
     }
 
+    const live = subscribe({ project_id: projectId }, (event) => {
+      if (event.type === 'connected') connected = true
+      if (event.type === 'offline') {
+        connected = false
+        setOnline([])
+      }
+      if (event.type === 'connected' || event.type === 'refresh') refreshMessages()
+      if (event.type === 'presence') setOnline(event.online)
+      if (event.type === 'typing') {
+        setTyping(event.name)
+        clearTimeout(typingTimeout)
+        typingTimeout = setTimeout(() => setTyping(''), 2400)
+      }
+    })
+    channel.current = live
     refreshMessages(true).finally(() => {
       if (!controller.signal.aborted) {
-        pollTimer = window.setInterval(() => refreshMessages(), 4000)
+        pollTimer = window.setInterval(() => { if (!connected) refreshMessages() }, 4000)
       }
     })
     return () => {
+      live.close()
+      clearTimeout(typingTimeout)
       controller.abort()
       window.clearInterval(pollTimer)
     }
@@ -90,8 +116,7 @@ export default function DiscussionSection({ projectId, canWrite }) {
     setError('')
     try {
       const created = await createMessage(projectId, inputValue.trim())
-      latestMessageId.current = Math.max(latestMessageId.current, created.id)
-      setMessages((current) => [...current, {
+      setMessages((current) => current.some((item) => item.id === created.id) ? current : [...current, {
         id: created.id,
         projectId,
         memberId: created.user_id,
@@ -119,6 +144,9 @@ export default function DiscussionSection({ projectId, canWrite }) {
 
   return (
     <div className="section-content discussion-section">
+      <div className="presence" title={online.join(', ')}>
+        {online.length ? online.length + ' in chat  /  ' + online.join(', ') : 'Project chat'}
+      </div>
       <div className="messages-container">
         {isLoading ? (
           <SkeletonCards count={2} />
@@ -138,13 +166,19 @@ export default function DiscussionSection({ projectId, canWrite }) {
       </div>
       {error && messages.length > 0 && <ErrorState message={error} />}
 
+      <small aria-live="polite">{typing ? typing + ' is typing...' : ''}</small>
+      {canWrite && inputValue.endsWith('@') && <div className="mention-menu">
+        {[owner, ...members].filter((member) => member?.email && member.email !== currentUser.email).map((member) =>
+          <button type="button" key={member.email} onClick={() => setInputValue(inputValue + member.email + ' ')}>{member.name}</button>
+        )}
+      </div>}
       <form className="message-input-form" onSubmit={handleSendMessage}>
         <input
           type="text"
           className="message-input"
           placeholder="Type your message..."
           value={inputValue}
-          onChange={(e) => setInputValue(e.target.value)}
+          onChange={(e) => { setInputValue(e.target.value); channel.current?.typing() }}
           aria-label="Message"
           disabled={!canWrite || isLoading || isSending}
         />

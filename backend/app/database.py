@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError, NoSuchModuleError
 from sqlalchemy.orm import declarative_base, sessionmaker
@@ -135,7 +135,12 @@ def _create_engine(database_url: str):
             connect_args={"connect_timeout": DB_CONNECT_TIMEOUT_SECONDS},
         )
     try:
-        return create_engine(url, **options)
+        configured = create_engine(url, **options)
+        if url.get_backend_name() == "sqlite":
+            @event.listens_for(configured, "connect")
+            def enable_foreign_keys(connection, _):
+                connection.execute("PRAGMA foreign_keys=ON")
+        return configured
     except (ArgumentError, NoSuchModuleError):
         raise ValueError("DATABASE_URL driver configuration is invalid") from None
 

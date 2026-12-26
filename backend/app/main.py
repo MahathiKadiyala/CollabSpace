@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from .database import CORS_ORIGINS, engine
+from .routers.live import router as live_router
 from .routers.auth import router as auth_router
 from .routers.projects import router as projects_router
 from .routers.tasks import router as tasks_router
@@ -44,6 +45,7 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-CSRF-Token"],
 )
 
+app.include_router(live_router)
 app.include_router(auth_router)
 app.include_router(users_router)
 app.include_router(projects_router)

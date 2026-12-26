@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { BrowserRouter as Router, Link, Outlet, Route, Routes } from 'react-router-dom'
 import './App.css'
+import './workspace.css'
 import Icon from './components/Icon.jsx'
 import Navbar from './components/Navbar.jsx'
 import Sidebar from './components/Sidebar.jsx'

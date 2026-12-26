@@ -217,3 +217,31 @@ from `backend`. Frontend tests and checks are `npm test`, `npm run lint`, and
 `npm run build` from `frontend`. Check migration state with
 `python -m alembic current` and metadata drift with `python -m alembic check`
 from `backend`.
+
+## Task planning and live collaboration
+
+The project Tasks tab includes Board, List and Calendar views. Select a date's plus button to prefill a deadline. Add up to 50 checklist items in the task editor. Open Details & comments to discuss a task. Project viewers can read discussions but cannot post. In Chat, type @ and choose a teammate to insert an @email mention. Separate the mention from other text with spaces.
+
+### Local development without PostgreSQL
+
+After installing the backend requirements in .venv311, run this from the project root in PowerShell.
+
+~~~powershell
+.\backend\start-local.ps1
+~~~
+
+In a second terminal run the frontend.
+
+~~~powershell
+Set-Location frontend
+$env:VITE_API_URL = 'http://localhost:8000'
+npm.cmd run dev -- --port 5173 --strictPort
+~~~
+
+Use http://localhost:5173 and create a local account. This mode stores a separate SQLite database at backend/collabspace-local.db and files in backend/uploads/local. Both paths are ignored by Git. It does not import or overwrite PostgreSQL records.
+
+### Existing installations
+
+Install updated requirements and run alembic upgrade head against the intended database before starting the new backend. Revision 20261226_06 adds a JSON checklist column and a task_comments table. Back up data before downgrading because downgrade removes both.
+
+For immediate updates run one API worker with WebSocket upgrades enabled on /api/live. The in-memory event registry is per process. Multiple workers would need shared event delivery for consistent presence and live updates. The socket uses the existing session cookie and allowed origin. Message and comment content is fetched through authenticated HTTP requests. Notifications and comment threads periodically refresh, and project chat polls during socket outages.

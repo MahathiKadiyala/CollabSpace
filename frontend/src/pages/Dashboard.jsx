@@ -27,7 +27,7 @@ function Dashboard() {
   const loadDashboard = useCallback(async (signal) => {
     try {
       const [loadedProjects, loadedTasks, loadedSummary] = await Promise.all([
-        getProjects(signal),
+        getProjects(signal, { includeMembers: true }),
         getMyTasks(signal),
         getDashboardSummary(signal),
       ])
@@ -58,30 +58,27 @@ function Dashboard() {
 
   const projectById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
   const recentProjects = useMemo(
-    () => [...projects].sort((a, b) => (parseUtcDate(b.created_at)?.getTime() || 0) - (parseUtcDate(a.created_at)?.getTime() || 0)).slice(0, 3),
+    () => [...projects].sort((a, b) => (parseUtcDate(b.created_at)?.getTime() || 0) - (parseUtcDate(a.created_at)?.getTime() || 0)).slice(0, 5),
     [projects],
   )
-  const openTasks = useMemo(() => tasks.filter((task) => task.status !== 'completed').slice(0, 5), [tasks])
+  const openTasks = useMemo(() => tasks.filter((task) => task.status !== 'completed').sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999')).slice(0, 5), [tasks])
   const upcomingDeadlines = summary?.upcoming_deadlines || []
   const recentActivity = summary?.recent_activity || []
 
   const metrics = [
     { label: 'Total projects', value: summary?.total_projects || 0, icon: 'folder', tone: 'violet' },
     { label: 'Active projects', value: summary?.active_projects || 0, icon: 'grid', tone: 'blue' },
-    { label: 'Completed projects', value: summary?.completed_projects || 0, icon: 'spark', tone: 'green' },
     { label: 'Assigned to me', value: summary?.assigned_tasks || 0, icon: 'check', tone: 'blue' },
     { label: 'Pending tasks', value: summary?.pending_tasks || 0, icon: 'clock', tone: 'orange' },
-    { label: 'Completed tasks', value: summary?.completed_tasks || 0, icon: 'spark', tone: 'green' },
-    { label: 'Upcoming dates', value: upcomingDeadlines.length, icon: 'calendar', tone: 'orange' },
   ]
 
   return (
     <div className="page-content dashboard-content">
       <PageTitle
-        eyebrow="Your workspace"
-        title="Good work starts with a clear view."
-        description="Track projects, keep tasks moving, and stay ahead of the next deadline."
-        action={<Link className="button button-primary" to="/projects"><Icon name="plus" size={17} /> Create project</Link>}
+        eyebrow={new Date().toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric' })}
+        title="My workspace"
+        description="Your projects, priorities and upcoming deadlines."
+        action={<Link className="button button-primary" to="/projects?new=1"><Icon name="plus" size={17} /> Create project</Link>}
       />
 
       {error && <ErrorState title="Dashboard data couldn't be loaded" message={error} onRetry={retryDashboard} />}
@@ -96,7 +93,6 @@ function Dashboard() {
             <article className="metric-card" key={metric.label}>
               <span className={`metric-icon metric-icon-${metric.tone}`}><Icon name={metric.icon} size={19} /></span>
               <div><p>{metric.label}</p><strong>{metric.value}</strong></div>
-              <span className="metric-card-foot">From your workspace</span>
             </article>
           ))}
         </section>
@@ -110,15 +106,15 @@ function Dashboard() {
             action={<Link className="text-link" to="/projects">All projects <Icon name="arrowRight" size={15} /></Link>}
           />
           {isLoading ? <SkeletonCards count={3} /> : error ? null : recentProjects.length ? (
-            <div className="project-grid project-grid-dashboard">
-              {recentProjects.map((project) => <ProjectCard key={project.id} project={project} compact />)}
+            <div className="project-directory">
+              {recentProjects.map((project) => <ProjectCard key={project.id} project={project} members={project.member_preview || []} compact />)}
             </div>
           ) : (
             <EmptyState
               icon="folder"
               title="No projects yet"
               description="Create a project to give your team a shared place to plan and collaborate."
-              action={<Link className="button button-primary" to="/projects"><Icon name="plus" size={16} /> Create project</Link>}
+              action={<Link className="button button-primary" to="/projects?new=1"><Icon name="plus" size={16} /> Create project</Link>}
             />
           )}
         </section>
@@ -150,8 +146,8 @@ function Dashboard() {
 
         <section className="surface dashboard-panel">
           <SectionTitle
-            title="My tasks"
-            description="Tasks assigned to you across accessible projects."
+            title="My priorities"
+            description="Open tasks, soonest deadline first."
             action={<Link className="text-link" to="/tasks">View tasks <Icon name="arrowRight" size={15} /></Link>}
           />
           {isLoading ? (
@@ -162,7 +158,7 @@ function Dashboard() {
                 <li key={task.id}>
                   <span className={`task-status-dot task-status-${task.status}`} />
                   <div className="task-preview-copy">
-                    <strong>{task.title}</strong>
+                    <Link to={'/projects/' + task.project_id + '?section=tasks&thread=' + task.id}><strong>{task.title}</strong></Link>
                     <span>{projectById.get(task.project_id)?.name || `Project ${task.project_id}`}</span>
                   </div>
                   <span className="task-preview-date">{task.deadline ? formatDate(task.deadline) : '—'}</span>

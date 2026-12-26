@@ -2,6 +2,8 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func
+
+from .live import publish
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -63,6 +65,7 @@ def mark_all_read(
         )
     )
     database.commit()
+    publish(("notifications", current_user.id), "refresh")
     return {"updated": updated}
 
 

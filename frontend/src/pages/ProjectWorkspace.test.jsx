@@ -83,6 +83,28 @@ describe('project Kanban board', () => {
     })
   })
 
+  it('creates a scheduled task with checklist steps and filters the list', async () => {
+    const user = userEvent.setup()
+    renderWorkspace(['/projects/2?section=tasks'])
+    await user.click(await screen.findByRole('button', { name: 'Calendar' }))
+    const add = screen.getAllByRole('button', { name: /Add task for/ })[0]
+    const deadline = add.getAttribute('aria-label').slice(-10)
+    await user.click(add)
+    expect(screen.getByLabelText('Deadline').value).toBe(deadline)
+    await user.type(screen.getByLabelText(/Title/), 'Plan launch')
+    await user.click(screen.getByText('+ Add step'))
+    await user.type(screen.getByLabelText('Step 1'), 'Confirm dates')
+    await user.click(screen.getByLabelText('Complete step 1'))
+    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    expect(await screen.findByRole('button', { name: 'Plan launch' })).toBeTruthy()
+    expect(createTask).toHaveBeenCalledWith(expect.objectContaining({
+      deadline, checklist: [{ text: 'Confirm dates', done: true }],
+    }))
+    await user.click(screen.getByRole('button', { name: 'List' }))
+    await user.selectOptions(screen.getByLabelText('Filter priority'), 'urgent')
+    expect(screen.getByText(/No tasks match/)).toBeTruthy()
+  })
+
   it('creates a task, persists a drag-and-drop status change, and keeps the board after a failed request', async () => {
     const user = userEvent.setup()
     renderWorkspace()

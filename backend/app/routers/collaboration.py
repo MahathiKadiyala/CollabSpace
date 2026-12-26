@@ -112,6 +112,18 @@ def create_message(
     message = Message(project_id=project_id, user_id=current_user.id, content=message_data.content)
     database.add(message)
     database.flush()
+    if "@" in message.content:
+        members = database.query(User).join(ProjectMember, ProjectMember.user_id == User.id).filter(
+            ProjectMember.project_id == project_id
+        ).all()
+        for recipient in {user.id: user for user in [project.owner, *members]}.values():
+            if recipient.id != current_user.id and f"@{recipient.email.lower()}" in message.content.lower().split():
+                create_notification(
+                    database, user_id=recipient.id, project_id=project_id, kind="mention",
+                    title="You were mentioned", message=f"{current_user.name} mentioned you in {project.name}",
+                    dedupe_key=f"mention:{message.id}", related_id=message.id,
+                    link=f"/projects/{project_id}?section=discussion",
+                )
     record_activity(
         database,
         project_id=project.id,

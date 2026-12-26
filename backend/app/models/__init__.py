@@ -8,6 +8,7 @@ from .project import Project
 from .project_activity import ProjectActivity
 from .project_invitation import ProjectInvitation
 from .project_member import ProjectMember
+from .task_comment import TaskComment
 from .task import Task
 from .user import User
 
@@ -23,5 +24,6 @@ __all__ = [
 	"ProjectInvitation",
 	"ProjectMember",
 	"Task",
+	"TaskComment",
 	"User",
 ]

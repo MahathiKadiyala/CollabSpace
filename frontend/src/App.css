@@ -456,8 +456,8 @@
 .form-input, .form-textarea, .form-select { width: 100%; min-height: 38px; padding: 9px 11px; border: 1px solid var(--line-strong); border-radius: 8px; background: white; color: var(--ink); font-size: 11px; }
 .form-textarea { min-height: 76px; resize: vertical; }
 .form-error, .error-message { color: var(--danger); font-size: 10px; }
-.task-modal .modal-overlay { position: fixed; inset: 0; z-index: 55; display: grid; place-items: center; padding: 16px; background: rgba(27,25,45,.4); }
-.task-modal .modal-content { width: min(100%, 560px); max-height: 90vh; overflow: auto; padding: 21px; border-radius: 15px; background: white; }
+.task-editor.modal-overlay { position: fixed; inset: 0; z-index: 55; display: grid; place-items: center; padding: 16px; background: rgba(27,25,45,.4); }
+.task-editor .modal-content { width: min(100%, 560px); max-height: 90vh; overflow: auto; padding: 21px; border-radius: 15px; background: white; }
 .task-modal .modal-header { display: flex; justify-content: space-between; margin-bottom: 18px; }
 .task-modal .modal-header h2 { margin: 0; font-size: 18px; }
 .task-modal .modal-close { border: 0; background: transparent; cursor: pointer; }
