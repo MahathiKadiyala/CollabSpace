@@ -1,7 +1,7 @@
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -102,4 +102,45 @@ def dashboard_summary(
             }
             for activity, project_name in recent_activity
         ],
+    }
+
+
+@router.get("/analytics")
+def analytics(database: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    today = date.today()
+    start = today - timedelta(days=today.weekday() + 35)
+    visible = database.query(Project.id).outerjoin(
+        ProjectMember, (Project.id == ProjectMember.project_id) & (ProjectMember.user_id == current_user.id)
+    ).filter(or_(Project.owner_id == current_user.id, ProjectMember.id.isnot(None)))
+    pending = Task.status != "completed"
+    overdue = pending & (Task.deadline < today)
+
+    def count_if(condition):
+        return func.sum(case((condition, 1), else_=0))
+
+    people = database.query(
+        Task.assigned_to, User.name, count_if(pending), count_if(overdue), count_if(Task.status == "completed")
+    ).outerjoin(User, User.id == Task.assigned_to).filter(Task.project_id.in_(visible)).group_by(
+        Task.assigned_to, User.name
+    ).order_by(count_if(pending).desc(), User.name)
+    projects = database.query(
+        Project.id, Project.name, func.count(Task.id), count_if(Task.status == "completed"), count_if(overdue)
+    ).outerjoin(Task, Task.project_id == Project.id).filter(Project.id.in_(visible)).group_by(
+        Project.id, Project.name
+    ).order_by(Project.name)
+    weeks = [{"start": start + timedelta(weeks=i), "completed": 0} for i in range(6)]
+    events = database.query(ProjectActivity.created_at).filter(
+        ProjectActivity.project_id.in_(visible), ProjectActivity.event_type == "task_completed",
+        ProjectActivity.created_at >= start,
+    )
+    for (timestamp,) in events:
+        index = (timestamp.date() - start).days // 7
+        if 0 <= index < len(weeks):
+            weeks[index]["completed"] += 1
+    return {
+        "weeks": weeks,
+        "people": [{"id": uid, "name": name or "Unassigned", "open": n, "late": late, "done": done}
+                   for uid, name, n, late, done in people],
+        "projects": [{"id": pid, "name": name, "total": total, "done": done, "late": late}
+                     for pid, name, total, done, late in projects],
     }

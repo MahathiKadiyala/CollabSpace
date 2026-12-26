@@ -2,11 +2,13 @@ import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
+from fastapi import BackgroundTasks, APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .account import issue, consume
 from ..core.security import hash_password, verify_password
 from ..database import (
     CSRF_COOKIE_NAME,
@@ -118,6 +120,7 @@ def signup(
 )
 def login(
     credentials: LoginRequest,
+    background: BackgroundTasks,
     request: Request,
     response: Response,
     database: Session = Depends(get_db),
@@ -130,6 +133,11 @@ def login(
         user.password_hash,
     ):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+    if user.two_step:
+        if not credentials.code:
+            issue(database, user, "login", background)
+            return JSONResponse({"detail": "Enter the code sent to your email."}, status_code=428)
+        consume(database, user, "login", credentials.code)
     return _create_session(user, response, database)
 
 

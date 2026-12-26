@@ -1,0 +1,50 @@
+name: collabspace-local
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: collab
+      POSTGRES_PASSWORD: ${COLLAB_DB_PASSWORD:?Set a local alphanumeric database password}
+      POSTGRES_DB: collabspace
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U collab -d collabspace"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  api:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgresql+psycopg2://collab:${COLLAB_DB_PASSWORD}@db:5432/collabspace
+      CORS_ORIGINS: http://localhost:5173
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - uploads:/srv/app/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/ready', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  web:
+    build: ./frontend
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      VITE_API_URL: http://localhost:8000
+    ports:
+      - "127.0.0.1:5173:5173"
+volumes:
+  postgres:
+  uploads:

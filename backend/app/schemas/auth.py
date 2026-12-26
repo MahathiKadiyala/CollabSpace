@@ -42,6 +42,7 @@ class SignupRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
+    code: str | None = Field(None, max_length=32)
     model_config = ConfigDict(extra="forbid")
 
     email: EmailStr

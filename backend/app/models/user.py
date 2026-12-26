@@ -1,4 +1,4 @@
-from sqlalchemy import Column, DateTime, Index, Integer, String, text
+from sqlalchemy import Boolean, Column, DateTime, Index, Integer, String, text
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 
@@ -12,6 +12,8 @@ class User(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(120), nullable=False)
     email = Column(String(255), unique=True, nullable=False, index=True)
+    email_verified = Column(Boolean, server_default="false", default=False, nullable=False)
+    two_step = Column(Boolean, server_default="false", default=False, nullable=False)
     password_hash = Column(String(255), nullable=False)
     created_at = Column(
         DateTime,

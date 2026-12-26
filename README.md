@@ -245,3 +245,7 @@ Use http://localhost:5173 and create a local account. This mode stores a separat
 Install updated requirements and run alembic upgrade head against the intended database before starting the new backend. Revision 20261226_06 adds a JSON checklist column and a task_comments table. Back up data before downgrading because downgrade removes both.
 
 For immediate updates run one API worker with WebSocket upgrades enabled on /api/live. The in-memory event registry is per process. Multiple workers would need shared event delivery for consistent presence and live updates. The socket uses the existing session cookie and allowed origin. Message and comment content is fetched through authenticated HTTP requests. Notifications and comment threads periodically refresh, and project chat polls during socket outages.
+
+## Account settings, analytics and workflow checks
+
+See the [Phase 5 and 6 report](docs/phase-5-6.md) for the account migration, optional SMTP setup, local containers, test results and repeatable two-account checks. Run Alembic through 20261226_07 before starting this version.

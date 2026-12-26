@@ -5,6 +5,7 @@ import { useToast } from '../components/ToastContext.js'
 import Icon from '../components/Icon.jsx'
 
 function AuthPreview({ mode }) {
+  const [challenge, setChallenge] = useState(false)
   const isSignup = mode === 'signup'
   const [form, setForm] = useState({ name: '', email: '', password: '', confirmPassword: '' })
   const [error, setError] = useState('')
@@ -39,12 +40,13 @@ function AuthPreview({ mode }) {
         notify('Your account has been created. Sign in to continue.')
         navigate('/login', { replace: true })
       } else {
-        await login({ email: form.email, password: form.password })
+        await login({ email: form.email, password: form.password, ...(challenge ? { code: form.code } : {}) })
         const from = location.state?.from
         const destination = from ? `${from.pathname}${from.search || ''}${from.hash || ''}` : '/'
         navigate(destination, { replace: true })
       }
     } catch (requestError) {
+      if (requestError.status === 428) setChallenge(true)
       setError(requestError.message)
     } finally {
       setIsSubmitting(false)
@@ -133,6 +135,10 @@ function AuthPreview({ mode }) {
                 />
               </label>
             )}
+            {!isSignup && challenge && <label className="field">Email code
+              <input name="code" autoComplete="one-time-code" required value={form.code || ''} onChange={update} />
+            </label>}
+            {!isSignup && <Link className="text-link" to="/recover">Forgot password?</Link>}
             <button type="submit" className="button button-primary auth-submit" disabled={isSubmitting}>
               {isSubmitting ? 'Please wait…' : isSignup ? 'Create account' : 'Sign in'}
             </button>

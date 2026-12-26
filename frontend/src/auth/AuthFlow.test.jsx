@@ -92,6 +92,23 @@ describe('authentication routes', () => {
     expect(login).toHaveBeenCalledWith({ email: 'morgan@example.com', password: 'secure-password' })
   })
 
+  it('completes a second sign-in step without losing the original destination', async () => {
+    const user = userEvent.setup()
+    login.mockRejectedValueOnce(Object.assign(new Error('Enter code'), { status: 428 }))
+      .mockResolvedValueOnce({
+        user: { id: 8, name: 'Morgan Chen', email: 'morgan@example.com' },
+        expires_at: new Date(Date.now() + 86400000).toISOString(),
+      })
+    renderRoutes('/projects?section=tasks')
+    await user.type(await screen.findByLabelText('Email address'), 'morgan@example.com')
+    await user.type(screen.getByLabelText('Password'), 'secure-password')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    await user.type(await screen.findByLabelText('Email code'), 'sample12345')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect((await screen.findByTestId('protected-location')).textContent).toBe('/projects?section=tasks')
+    expect(login).toHaveBeenLastCalledWith(expect.objectContaining({ code: 'sample12345' }))
+  })
+
   it('submits registration fields and directs the new account to login', async () => {
     const user = userEvent.setup()
     signup.mockResolvedValue({ id: 9, name: 'Avery Park', email: 'avery@example.com' })

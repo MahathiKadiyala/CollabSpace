@@ -16,6 +16,7 @@ export class ApiError extends Error {
 }
 
 function getErrorMessage(status, path) {
+  if (status === 503 && path === '/api/account/forgot') return 'Email recovery is not configured. Contact your administrator.'
   if (status === 0) return 'Unable to connect right now. Check your connection and try again.'
   if (status === 401 && path === '/api/auth/login') return 'That email and password combination was not recognized.'
 
@@ -451,4 +452,14 @@ export function postComment(id, content) {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ content }),
   })
+}
+
+export function account(action = '', data) {
+  return request('/api/account' + action, data === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  })
+}
+
+export function getAnalytics(signal) {
+  return request('/api/dashboard/analytics', { signal })
 }

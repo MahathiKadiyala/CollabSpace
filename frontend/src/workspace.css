@@ -120,3 +120,27 @@
   .view-tools input { width:100%; }
   .view-tools select { flex:1; padding-inline:6px; }
 }
+
+.report-layout { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; align-items:start; }
+.security-box { padding:24px; overflow-wrap:anywhere; }
+.security-box h2 { margin:0 0 14px; font-size:21px; }
+.security-box p { color:#65647b; line-height:1.6; }
+.security-box form { margin:16px 0; }
+.recovery { max-width:450px; margin:10vh auto; }
+.report-actions, .report-row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+.report-row { border-top:1px solid var(--line); padding:16px 0; font-size:14px; }
+.report-row > :first-child { margin-right:auto; }
+.report-projects { grid-column:1/-1; }
+.report-projects progress { accent-color:var(--primary); width:25%; }
+.report-projects a { color:var(--primary-dark); font-weight:650; text-decoration:none; }
+.week-chart { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); align-items:end; gap:8px; min-height:185px; }
+.week-chart div { display:grid; text-align:center; gap:8px; }
+.week-chart span { background:linear-gradient(#987ef3,#7047d1); border-radius:8px 8px 2px 2px; margin:0 8%; }
+.week-chart small { color:#64647b; }
+@media(max-width:960px) { .report-layout { grid-template-columns:minmax(0,1fr); } }
+@media print {
+  .topbar,.sidebar,.report-actions,.skip-link { display:none!important; }
+  .report-layout { display:block; }
+  .security-box { box-shadow:none; break-inside:avoid; print-color-adjust:exact; }
+  .app-layout, .main-content { display:block; margin:0; padding:0; }
+}

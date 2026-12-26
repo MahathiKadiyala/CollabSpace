@@ -8,6 +8,7 @@ const primaryLinks = [
   { to: '/', label: 'Dashboard', icon: 'home', end: true },
   { to: '/projects', label: 'Projects', icon: 'folder' },
   { to: '/tasks', label: 'My tasks', icon: 'check' },
+  { to: '/analytics', label: 'Analytics', icon: 'activity' },
   { to: '/notifications', label: 'Notifications', icon: 'bell' },
 ]
 

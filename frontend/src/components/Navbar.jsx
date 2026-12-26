@@ -11,6 +11,7 @@ const pageTitles = {
   '/tasks': 'My tasks',
   '/notifications': 'Notifications',
   '/profile': 'Profile',
+  '/analytics': 'Analytics',
   '/settings': 'Settings',
 }
 

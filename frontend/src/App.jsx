@@ -8,6 +8,8 @@ import Sidebar from './components/Sidebar.jsx'
 import { ToastProvider } from './components/ToastProvider.jsx'
 import { AuthProvider } from './auth/AuthContext.jsx'
 import { PublicOnlyRoute, RequireAuth } from './auth/RouteGuards.jsx'
+import Recover from './pages/Recover.jsx'
+import Analytics from './pages/Analytics.jsx'
 import Dashboard from './pages/Dashboard.jsx'
 import MyTasks from './pages/MyTasks.jsx'
 import Notifications from './pages/Notifications.jsx'
@@ -67,9 +69,11 @@ function App() {
                 <Route path="/tasks" element={<MyTasks />} />
                 <Route path="/notifications" element={<Notifications />} />
                 <Route path="/profile" element={<Profile />} />
+                <Route path="/analytics" element={<Analytics />} />
                 <Route path="/settings" element={<Settings />} />
               </Route>
             </Route>
+            <Route path="/recover" element={<Recover />} />
             <Route path="/login" element={<PublicOnlyRoute><AuthPreview mode="login" /></PublicOnlyRoute>} />
             <Route path="/signup" element={<PublicOnlyRoute><AuthPreview mode="signup" /></PublicOnlyRoute>} />
             <Route path="*" element={<NotFound />} />
