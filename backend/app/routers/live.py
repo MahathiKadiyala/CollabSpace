@@ -4,6 +4,7 @@ from contextlib import suppress
 from threading import Lock
 from time import monotonic
 
+from anyio import CancelScope
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy import event
 from sqlalchemy.orm import Session
@@ -142,4 +143,6 @@ async def live(socket: WebSocket, project_id: int | None = None, task_id: int | 
             worker.cancel()
         if project_id is not None:
             publish(channel, "presence")
-        await asyncio.gather(*workers, return_exceptions=True)
+        # Finish joining both workers even if the ASGI host cancels during disconnect.
+        with CancelScope(shield=True):
+            await asyncio.gather(*workers, return_exceptions=True)
