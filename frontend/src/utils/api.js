@@ -189,8 +189,8 @@ export async function logout() {
   return result
 }
 
-export async function getProjects(signal) {
-  return request('/api/projects', { signal })
+export async function getProjects(signal, { includeMembers = false } = {}) {
+  return request(includeMembers ? '/api/projects?include_members=true' : '/api/projects', { signal })
 }
 
 export async function getDashboardSummary(signal) {
@@ -368,8 +368,8 @@ export async function getProjectInvitations(projectId, signal) {
   return request(`/api/projects/${projectId}/invitations`, { signal })
 }
 
-export async function getNotifications(signal) {
-  return request('/api/notifications', { signal })
+export async function getNotifications(signal, offset = 0, limit = 100) {
+  return request(`/api/notifications?offset=${offset}&limit=${limit}`, { signal })
 }
 
 export async function getUnreadNotificationCount(signal) {

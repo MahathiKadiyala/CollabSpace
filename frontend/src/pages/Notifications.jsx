@@ -8,12 +8,16 @@ import {
   dispatchNotificationsUpdated,
   getInvitations,
   getNotifications,
+  getUnreadNotificationCount,
   markAllNotificationsRead,
   markNotificationRead,
   respondToInvitation,
 } from '../utils/api.js'
 
 function Notifications() {
+  const [offset, setOffset] = useState(0)
+  const [more, setMore] = useState(false)
+  const [unread, setUnread] = useState(0)
   const notify = useToast()
   const [notifications, setNotifications] = useState([])
   const [invitations, setInvitations] = useState([])
@@ -24,11 +28,15 @@ function Notifications() {
 
   const loadNotifications = useCallback(async (signal) => {
     try {
-      const [loadedNotifications, loadedInvitations] = await Promise.all([
-        getNotifications(signal),
+      const [loadedNotifications, loadedInvitations, counts] = await Promise.all([
+        getNotifications(signal, offset, 26),
         getInvitations(signal),
+        getUnreadNotificationCount(signal),
       ])
-      setNotifications(loadedNotifications)
+      if (signal?.aborted) return
+      setUnread(counts.unread_count)
+      setMore(loadedNotifications.length > 25)
+      setNotifications(loadedNotifications.slice(0, 25))
       setInvitations(loadedInvitations)
       setError('')
     } catch (loadError) {
@@ -36,7 +44,7 @@ function Notifications() {
     } finally {
       if (!signal?.aborted) setIsLoading(false)
     }
-  }, [])
+  }, [offset])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -65,7 +73,7 @@ function Notifications() {
         .map((notification) => notification.related_id),
     )
     const invitationFallbacks = invitations
-      .filter((invitation) => !notificationInvitationIds.has(invitation.id))
+      .filter((invitation) => offset === 0 && !notificationInvitationIds.has(invitation.id))
       .map((invitation) => ({
         id: `invitation-${invitation.id}`,
         kind: 'project_invitation',
@@ -79,7 +87,7 @@ function Notifications() {
       }))
     return [...notifications, ...invitationFallbacks]
       .sort((left, right) => (parseUtcDate(right.created_at)?.getTime() || 0) - (parseUtcDate(left.created_at)?.getTime() || 0))
-  }, [invitations, notifications])
+  }, [invitations, notifications, offset])
 
   const respond = async (notification, invitation, accept) => {
     setPendingId(notification.id)
@@ -87,9 +95,10 @@ function Notifications() {
       await respondToInvitation(invitation.id, accept)
       setInvitations((current) => current.filter((item) => item.id !== invitation.id))
       setNotifications((current) => current.map((item) =>
-        item.related_id === invitation.id ? { ...item, is_read: true } : item
+        item.kind === 'project_invitation' && item.related_id === invitation.id ? { ...item, is_read: true } : item
       ))
       dispatchNotificationsUpdated()
+      await loadNotifications()
       notify(accept ? `Joined ${invitation.project_name}` : 'Invitation declined')
     } catch (responseError) {
       setError(responseError.message)
@@ -107,6 +116,7 @@ function Notifications() {
         item.id === notification.id ? { ...item, is_read: true } : item
       ))
       dispatchNotificationsUpdated()
+      setUnread((count) => Math.max(0, count - 1))
     } catch (readError) {
       setError(readError.message)
       notify(readError.message, 'error')
@@ -121,6 +131,7 @@ function Notifications() {
       await markAllNotificationsRead()
       setNotifications((current) => current.map((item) => ({ ...item, is_read: true })))
       dispatchNotificationsUpdated()
+      setUnread(0)
     } catch (readError) {
       setError(readError.message)
       notify(readError.message, 'error')
@@ -133,7 +144,7 @@ function Notifications() {
     setIsLoading(true)
     loadNotifications()
   }
-  const hasUnread = notifications.some((notification) => !notification.is_read)
+  const hasUnread = unread > 0 || notifications.some((notification) => !notification.is_read)
 
   return (
     <div className="page-content">
@@ -226,6 +237,14 @@ function Notifications() {
             )
           })}
         </section>
+      )}
+      {(offset > 0 || more) && (
+        <nav aria-label="Notification pages">
+          <button className="button button-secondary" disabled={!offset || isLoading}
+            onClick={() => { setIsLoading(true); setOffset(offset - 25) }}>Newer</button>
+          <button className="button button-secondary" disabled={!more || isLoading}
+            onClick={() => { setIsLoading(true); setOffset(offset + 25) }}>Older</button>
+        </nav>
       )}
     </div>
   )

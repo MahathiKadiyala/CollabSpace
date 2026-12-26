@@ -107,7 +107,7 @@ def create_message(
     current_user: User = Depends(get_current_user),
 ):
     if message_data.project_id != project_id:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Project ID mismatch")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Project ID mismatch")
     project = require_project_access(project_id, current_user, database, write=True)
     message = Message(project_id=project_id, user_id=current_user.id, content=message_data.content)
     database.add(message)
@@ -149,7 +149,7 @@ def create_note(
     current_user: User = Depends(get_current_user),
 ):
     if note_data.project_id != project_id:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Project ID mismatch")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Project ID mismatch")
     require_project_access(project_id, current_user, database, write=True)
     note = Note(
         project_id=project_id,
@@ -243,7 +243,7 @@ def create_announcement(
     current_user: User = Depends(get_current_user),
 ):
     if announcement_data.project_id != project_id:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Project ID mismatch")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Project ID mismatch")
     project = require_project_access(project_id, current_user, database, write=True)
     announcement = Announcement(
         project_id=project_id,

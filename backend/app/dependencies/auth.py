@@ -116,6 +116,6 @@ def require_project_participant(project_id: int, user_id: int, database: Session
     ).first()
     if membership is None or membership.role.strip().lower() == "viewer":
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Assignee must be an owner or project member",
         )

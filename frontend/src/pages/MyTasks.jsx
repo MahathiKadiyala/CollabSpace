@@ -4,7 +4,7 @@ import Icon from '../components/Icon.jsx'
 import { EmptyState, ErrorState, PageTitle, Skeleton } from '../components/PageStates.jsx'
 import { useToast } from '../components/ToastContext.js'
 import { useAuth } from '../auth/useAuth.js'
-import { getMembers, getMyTasks, getProjects, updateTask } from '../utils/api.js'
+import { getMyTasks, getProjects, updateTask } from '../utils/api.js'
 
 const statuses = [
   ['todo', 'To do'],
@@ -28,22 +28,12 @@ function MyTasks() {
   const loadTasks = useCallback(async (signal) => {
     try {
       const [loadedTasks, loadedProjects] = await Promise.all([getMyTasks(signal), getProjects(signal)])
-      const ownerProjectIds = loadedProjects
-        .filter((project) => project.owner_id === currentUser.id)
-        .map((project) => project.id)
-      const taskProjectIds = new Set(loadedTasks.map((task) => task.project_id))
-      const memberProjectIds = await Promise.all(
-        loadedProjects
-          .filter((project) => project.owner_id !== currentUser.id && taskProjectIds.has(project.id))
-          .map(async (project) => {
-            const members = await getMembers(project.id, signal)
-            const membership = members.find((member) => member.user_id === currentUser.id)
-            return membership && membership.role.toLowerCase() !== 'viewer' ? project.id : null
-          }),
+      const writable = loadedProjects.filter((project) =>
+        project.owner_id === currentUser.id || project.can_write === true
       )
       setTasks(loadedTasks)
       setProjects(loadedProjects)
-      setWritableProjectIds(new Set([...ownerProjectIds, ...memberProjectIds.filter((id) => id !== null)]))
+      setWritableProjectIds(new Set(writable.map((project) => project.id)))
       setError('')
     } catch (loadError) {
       if (loadError.name !== 'AbortError') setError(loadError.message)

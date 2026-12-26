@@ -1,7 +1,13 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import or_
-from sqlalchemy.orm import Session
+import logging
+from pathlib import Path
+from typing import Literal
 
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session, joinedload
+
+from ..storage import file_storage
 from ..database import get_db
 from ..dependencies.auth import get_current_user, require_project_access
 from ..models.announcement import Announcement
@@ -45,19 +51,60 @@ def create_project(
     return project
 
 
-@router.get("", response_model=list[ProjectResponse])
+class MemberPreview(BaseModel):
+    id: int
+    name: str
+
+
+class ProjectListItem(ProjectResponse):
+    member_preview: list[MemberPreview] | None
+    member_count: int | None
+    can_write: bool
+
+
+@router.get("", response_model=list[ProjectListItem])
 def list_projects(
+    include_members: bool = False,
+    limit: int | None = Query(None, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    search: str = Query("", max_length=100),
+    sort: Literal["id", "name", "newest"] = "id",
     database: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return (
-        database.query(Project)
-        .outerjoin(ProjectMember, ProjectMember.project_id == Project.id)
-        .filter(or_(Project.owner_id == current_user.id, ProjectMember.user_id == current_user.id))
-        .distinct()
-        .order_by(Project.id)
-        .all()
+    query = (
+        database.query(Project, ProjectMember.role).options(joinedload(Project.owner))
+        .outerjoin(ProjectMember, (ProjectMember.project_id == Project.id)
+                   & (ProjectMember.user_id == current_user.id))
+        .filter(or_(Project.owner_id == current_user.id, ProjectMember.id.isnot(None)))
     )
+    if search.strip():
+        query = query.filter(Project.name.icontains(search.strip(), autoescape=True))
+    order = {"id": Project.id, "name": Project.name, "newest": Project.id.desc()}
+    rows = query.order_by(order[sort], Project.id).offset(offset).limit(limit).all()
+    items = {}
+    for project, role in rows:
+        items[project.id] = ProjectListItem(
+            **ProjectResponse.model_validate(project).model_dump(),
+            can_write=project.owner_id == current_user.id or bool(role and role.strip().lower() != "viewer"),
+            member_preview=[] if include_members else None,
+            member_count=0 if include_members else None,
+        )
+
+    if include_members and items:
+        ranked = database.query(
+            ProjectMember.project_id, ProjectMember.id, User.name,
+            func.row_number().over(partition_by=ProjectMember.project_id,
+                                   order_by=ProjectMember.id).label("position"),
+            func.count().over(partition_by=ProjectMember.project_id).label("total"),
+        ).join(User, User.id == ProjectMember.user_id).filter(
+            ProjectMember.project_id.in_(list(items))
+        ).subquery()
+        for row in database.query(ranked).filter(ranked.c.position <= 4).order_by(ranked.c.id):
+            item = items[row.project_id]
+            item.member_preview.append(MemberPreview(id=row.id, name=row.name))
+            item.member_count = row.total
+    return list(items.values())
 
 
 @router.get("/{project_id}", response_model=ProjectResponse)
@@ -126,16 +173,40 @@ def delete_project(
     current_user: User = Depends(get_current_user),
 ):
     project = require_project_access(project_id, current_user, database, owner_only=True)
-    for model in (
-        ProjectMember,
-        ProjectInvitation,
-        ProjectActivity,
-        Task,
-        Message,
-        Note,
-        ProjectFile,
-        Announcement,
-    ):
-        database.query(model).filter(model.project_id == project_id).delete(synchronize_session=False)
-    database.delete(project)
-    database.commit()
+    staged = []
+    logger = logging.getLogger(__name__)
+    try:
+        files = database.query(ProjectFile).filter_by(project_id=project_id).with_for_update()
+        for item in files:
+            key = item.storage_key or Path(item.file_url).name
+            temporary = file_storage.stage_delete(key)
+            if temporary:
+                staged.append((temporary, key))
+        for model in (
+            ProjectMember,
+            ProjectInvitation,
+            ProjectActivity,
+            Task,
+            Message,
+            Note,
+            ProjectFile,
+            Announcement,
+        ):
+            database.query(model).filter(model.project_id == project_id).delete(synchronize_session=False)
+        database.delete(project)
+        database.commit()
+
+    except Exception as exc:
+        database.rollback()
+        for temporary, key in reversed(staged):
+            try:
+                file_storage.restore(temporary, key)
+            except OSError:
+                logger.exception("Failed to restore staged upload %s", temporary)
+        raise HTTPException(500, "Could not delete project") from exc
+
+    for temporary, _ in staged:
+        try:
+            file_storage.finalize_delete(temporary)
+        except OSError:
+            logger.exception("Failed to purge staged upload %s", temporary)

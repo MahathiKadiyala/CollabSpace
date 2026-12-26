@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { createProject, getMembers, getProjects } from '../utils/api.js'
+import { createProject, getProjects } from '../utils/api.js'
 import Icon from '../components/Icon.jsx'
 import ProjectCard from '../components/Projectcard.jsx'
 import { EmptyState, ErrorState, PageTitle, SkeletonCards } from '../components/PageStates.jsx'
@@ -108,7 +108,6 @@ function CreateProjectDialog({ onClose, onCreated }) {
 function Projects() {
   const notify = useToast()
   const [projects, setProjects] = useState([])
-  const [membersByProject, setMembersByProject] = useState({})
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [typeFilter, setTypeFilter] = useState('all')
@@ -120,16 +119,7 @@ function Projects() {
 
   const loadProjects = useCallback(async (signal) => {
     try {
-      const loaded = await getProjects(signal)
-      const memberships = await Promise.all(loaded.map(async (project) => {
-        const members = await getMembers(project.id, signal)
-        return [project.id, members.map((membership) => ({
-          id: membership.id,
-          name: membership.name || 'Unknown member',
-        }))]
-      }))
-      setProjects(loaded)
-      setMembersByProject(Object.fromEntries(memberships))
+      setProjects(await getProjects(signal, { includeMembers: true }))
       setError('')
     } catch (loadError) {
       if (loadError.name !== 'AbortError') setError(loadError.message)
@@ -243,7 +233,7 @@ function Projects() {
       {!isLoading && !error && visibleProjects.length > 0 && (
         <div className="project-grid">
           {visibleProjects.map((project) => (
-            <ProjectCard key={project.id} project={project} members={membersByProject[project.id] || []} />
+            <ProjectCard key={project.id} project={project} members={project.member_preview || []} />
           ))}
         </div>
       )}

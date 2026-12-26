@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -19,6 +19,8 @@ def _utc_now():
 
 @router.get("", response_model=list[NotificationResponse])
 def list_notifications(
+    offset: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=100),
     database: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -26,7 +28,7 @@ def list_notifications(
         database.query(Notification)
         .filter(Notification.user_id == current_user.id)
         .order_by(Notification.created_at.desc(), Notification.id.desc())
-        .limit(100)
+        .offset(offset).limit(limit)
         .all()
     )
 

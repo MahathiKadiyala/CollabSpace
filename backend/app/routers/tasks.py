@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import case, func, or_
 from sqlalchemy.exc import SQLAlchemyError
@@ -100,6 +102,10 @@ def create_task(
 
 @router.get("/tasks", response_model=list[TaskResponse])
 def list_tasks(
+    limit: int | None = Query(None, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    task_status: str | None = Query(None, max_length=30),
+    sort: Literal["id", "deadline", "newest"] = "id",
     mine_only: bool = Query(default=False),
     database: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -107,13 +113,15 @@ def list_tasks(
     tasks = (
         database.query(Task)
         .join(Project, Project.id == Task.project_id)
-        .outerjoin(ProjectMember, ProjectMember.project_id == Project.id)
+        .outerjoin(ProjectMember, (ProjectMember.project_id == Project.id) & (ProjectMember.user_id == current_user.id))
         .filter(or_(Project.owner_id == current_user.id, ProjectMember.user_id == current_user.id))
-        .distinct()
     )
     if mine_only:
         tasks = tasks.filter(Task.assigned_to == current_user.id)
-    return tasks.order_by(Task.id).all()
+    if task_status:
+        tasks = tasks.filter(Task.status == task_status)
+    order = {"id": Task.id, "deadline": Task.deadline.asc().nullslast(), "newest": Task.id.desc()}
+    return tasks.order_by(order[sort], Task.id).offset(offset).limit(limit).all()
 
 
 @router.get("/tasks/{task_id}", response_model=TaskResponse)

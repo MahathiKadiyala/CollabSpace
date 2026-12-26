@@ -14,6 +14,7 @@ function formatShortDate(value) {
 }
 
 function ProjectCard({ project, members = [], compact = false }) {
+  const memberCount = project.member_count ?? members.length
   const progress = Math.min(100, Math.max(0, Number(project.progress) || 0))
   const status = formatProjectStatus(project.status)
 
@@ -29,13 +30,13 @@ function ProjectCard({ project, members = [], compact = false }) {
       <div className="project-card-meta">
         <span><Icon name="calendar" size={15} />{formatShortDate(project.deadline)}</span>
         {members.length > 0 && (
-          <div className="avatar-stack" aria-label={`${members.length} project members`}>
+          <div className="avatar-stack" aria-label={`${memberCount} project members`}>
             {members.slice(0, 4).map((member) => (
               <span className="avatar avatar-member" key={member.id} title={member.name}>
                 {member.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase()}
               </span>
             ))}
-            {members.length > 4 && <span className="avatar avatar-overflow">+{members.length - 4}</span>}
+            {memberCount > 4 && <span className="avatar avatar-overflow">+{memberCount - 4}</span>}
           </div>
         )}
       </div>

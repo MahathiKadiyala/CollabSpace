@@ -22,8 +22,8 @@ placeholder; never overwrite an existing environment file. From PowerShell:
 ```powershell
 Set-Location C:\Projects\CollabSpace\backend
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+python -m venv .venv311
+.\.venv311\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 python -m alembic upgrade head
 python -m uvicorn app.main:app --reload

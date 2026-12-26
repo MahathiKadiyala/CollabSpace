@@ -17,6 +17,7 @@ import {
   getMessages,
   getNotes,
   getNotifications,
+  getUnreadNotificationCount,
   getProjectInvitations,
   getProjectActivity,
   getProject,
@@ -54,6 +55,7 @@ vi.mock('../utils/api.js', async (importOriginal) => {
     getMessages: vi.fn(),
     getNotes: vi.fn(),
     getNotifications: vi.fn(),
+    getUnreadNotificationCount: vi.fn(async () => ({ unread_count: 0 })),
     getProject: vi.fn(),
     getProjectTasks: vi.fn(),
     inviteProjectUser: vi.fn(),
@@ -381,6 +383,21 @@ describe('project collaboration features', () => {
     await user.click(screen.getByRole('button', { name: 'Add Member' }))
 
     expect((await screen.findByRole('alert')).textContent).toContain('No registered user found with that email')
+  })
+
+  it('keeps mark all available for unread items on older pages', async () => {
+    const user = userEvent.setup()
+    getUnreadNotificationCount.mockResolvedValueOnce({ unread_count: 1 })
+    getInvitations.mockResolvedValue([])
+    getNotifications.mockResolvedValueOnce(Array.from({ length: 26 }, (_, id) => ({
+      id, title: 'Update ' + id, kind: 'task_assigned', is_read: true,
+      created_at: '2026-11-26T10:00:00',
+    }))).mockResolvedValueOnce([])
+    renderNotifications()
+    await screen.findByRole('button', { name: 'Mark all as read' })
+    expect(screen.queryByText('Update 25')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Older' }))
+    await waitFor(() => expect(getNotifications).toHaveBeenLastCalledWith(expect.anything(), 25, 26))
   })
 
   it('marks individual notifications and all remaining notifications as read', async () => {
