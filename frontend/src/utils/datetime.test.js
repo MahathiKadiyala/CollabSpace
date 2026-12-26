@@ -3,16 +3,20 @@ import { formatLocalDateTime, parseUtcDate } from './datetime.js'
 
 describe('UTC timestamp handling', () => {
   it('converts an explicitly UTC announcement time to the browser timezone', () => {
-    const formatted = formatLocalDateTime('2026-11-27T14:23:00Z', {
+    const options = {
       year: 'numeric',
       month: 'long',
       day: 'numeric',
       hour: 'numeric',
       minute: '2-digit',
       timeZone: 'Asia/Kolkata',
+    }
+    const formatted = formatLocalDateTime('2026-11-27T14:23:00Z', options)
+    // 14:23 UTC is 19:53 in Kolkata. Let the runner choose the date order and hour cycle.
+    const expected = new Date('2026-11-27T19:53:00Z').toLocaleString(undefined, {
+      ...options, timeZone: 'UTC',
     })
-    expect(formatted).toContain('27 November 2026')
-    expect(formatted).toContain('7:53')
+    expect(formatted).toBe(expected)
   })
 
   it('continues to interpret existing timezone-less timestamps as UTC', () => {
