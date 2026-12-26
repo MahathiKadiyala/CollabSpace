@@ -1,251 +1,227 @@
 # CollabSpace
-A project collaboration platform for student teams and hackathons.
 
-Project workspaces support owner-controlled project details, email-based member
-invitations with member/viewer roles, task assignment to project participants,
-and a Kanban board with persisted To Do, In Progress, Review, and Completed
-states. Workspaces also persist member chat, notes, files, announcements, and
-project activity. Chat refreshes while open, and collaboration events create
-account-scoped notifications with unread state. Project progress and dashboard
-counts are derived from authorized database records. Project activity is
-recorded by the backend and displayed in chronological order for workspace
-members.
+CollabSpace helps student teams and hackathon groups plan projects, divide work, and discuss decisions in one shared workspace. Each project has its own tasks, chat, files, notes, announcements, and activity history.
 
-## Run locally
+[Quick start](#quick-start) · [First project](#first-project) · [Database options](#database-options) · [Configuration](#configuration) · [Tests](#tests) · [Troubleshooting](#troubleshooting)
 
-The backend uses FastAPI, SQLAlchemy, and PostgreSQL. Configure `DATABASE_URL` in
-`backend/.env` and set `FRONTEND_URL=http://localhost:5173`.
-`backend/.env.example` documents the supported backend variables. Copy it only
-if `backend/.env` does not already exist, then replace the database URL
-placeholder; never overwrite an existing environment file. From PowerShell:
+## What you can do
 
-```powershell
-Set-Location C:\Projects\CollabSpace\backend
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-python -m venv .venv311
-.\.venv311\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python -m alembic upgrade head
-python -m uvicorn app.main:app --reload
-```
+| Area | Features |
+| --- | --- |
+| Dashboard | See recent projects, personal priorities, upcoming deadlines, and team activity. |
+| Task planning | Switch between a Kanban board, grouped list, and monthly calendar. Assign work, set priorities, add checklist items, and discuss each task. |
+| Collaboration | Chat with teammates, see who is online or typing, mention a member, and share notes, files, and announcements. |
+| Notifications | Respond to invitations, follow links to updates, and mark notifications as read. |
+| Analytics | Review six weeks of task completions, team workload, overdue tasks, and project progress. Export CSV or use the browser's print dialog to save a PDF. |
+| Account security | Change your password, review sessions, and sign out other devices. Email verification, recovery, and two-step sign-in require SMTP. |
 
-In another PowerShell terminal:
+<details>
+<summary>View dashboard and task list design concepts</summary>
 
-```powershell
-Set-Location C:\Projects\CollabSpace\frontend
-npm install
-npm run dev
-```
+These mockups illustrate the design direction. The current interface differs in some details.
 
-Open `http://localhost:5173`. The API is at `http://localhost:8000`; its
-interactive docs are at `http://localhost:8000/docs`.
+![Dashboard concept showing project progress and upcoming work](docs/ui/dashboard.png)
 
-The frontend's optional `VITE_API_URL` defaults to `http://localhost:8000` only
-during development. Production builds require it to be an HTTPS API origin and
-reject localhost URLs. Set it in the frontend build environment before building.
-Vite embeds `VITE_*` values in public browser assets, so they must not contain
-secrets. `frontend/.env.example` shows the local development value.
+![Task list concept showing priorities, assignees, and deadlines](docs/ui/tasks.png)
 
-The API uses an HttpOnly session cookie. Keep `SESSION_COOKIE_SECURE=false` for
-local HTTP development; set it to `true` behind HTTPS in production and configure
-`CORS_ORIGINS` with the exact trusted frontend origin. For cookie compatibility,
-use HTTPS frontend and API hostnames under the same registrable domain (for
-example, `app.example.com` and `api.example.com`). Existing user and project
-records are preserved. Legacy credentials that are not valid Argon2 hashes are
-not accepted; verify account ownership before arranging an out-of-band password
-reset for those accounts.
+</details>
 
-## Production readiness
+## Quick start
 
-The API does not modify the schema during startup. Apply reviewed schema changes
-as an explicit release step with `python -m alembic upgrade head` on a fresh,
-empty database. The initial schema is represented by a frozen Alembic baseline,
-and later changes use additive revisions. Do not use Alembic downgrades as a
-production rollback; restore a verified database and file backup instead.
+The simplest setup uses **SQLite and two PowerShell terminals**. You can try the core workflow without Docker, PostgreSQL, or a mail server.
 
-Before upgrading an existing deployment, take a complete backup and inspect
-`python -m alembic current`. If it reports `20261127_04`, rehearse the upgrade
-to `20261127_05` on a restored copy first. If a populated database has no
-Alembic revision recorded, do **not** run `upgrade head`: the frozen baseline
-creates tables and is intended for an empty database. Rehearse schema
-comparison and migration adoption on an isolated restored copy. Only if that
-copy is confirmed to match all prior revisions should an operator use
-`python -m alembic stamp 20261127_04` to record the existing state, followed by
-`python -m alembic upgrade head`. `stamp` changes the revision record, not the
-schema; it is unsafe to use without that verification. No configured database
-was accessed for this project hardening work.
-
-### Health checks
-
-- `GET /api/health` is a liveness check. It confirms the API process is
-  responding and does not depend on PostgreSQL.
-- `GET /api/health/ready` is a readiness check. It runs `SELECT 1` and returns
-  HTTP 503 with a generic response if PostgreSQL is unavailable or unconfigured.
-
-### Production configuration
-
-Set `APP_ENV=production`, a PostgreSQL `DATABASE_URL`, `SESSION_COOKIE_SECURE=true`,
-`FRONTEND_URL=https://app.<your-domain>`, and `CORS_ORIGINS` to the exact HTTPS
-frontend origin. Configure the frontend build with
-`VITE_API_URL=https://api.<your-domain>`. The API and frontend must use HTTPS
-hostnames under the same registrable domain (for example
-`app.example.com` and `api.example.com`). Session cookies remain host-only,
-`SameSite=Lax`; CSRF cookies remain host-only, `SameSite=Strict`. The browser
-sends credentials, CORS allows only configured origins, and mutating requests
-must pass an exact-origin check plus a matching CSRF cookie/header token.
-Do not set a broad cookie domain or change SameSite settings to work around
-cross-site provider hostnames.
-
-The database pool variables are:
-
-- `DB_POOL_SIZE` (default 5)
-- `DB_MAX_OVERFLOW` (default 5)
-- `DB_POOL_TIMEOUT_SECONDS` (default 30)
-- `DB_POOL_RECYCLE_SECONDS` (default 1800)
-- `DB_CONNECT_TIMEOUT_SECONDS` (default 10; PostgreSQL driver connection timeout)
-- `DB_POOL_PRE_PING` (default true)
-
-Keep `replicas × (DB_POOL_SIZE + DB_MAX_OVERFLOW)` plus migration, admin, and
-other clients below the provider's PostgreSQL connection limit. Defaults are
-intentionally modest; use the provider's pooled connection URL if it requires
-one, and tune the pool before adding replicas.
-
-### Rate limiting
-
-Login is limited to 10 attempts per client IP per rolling minute; signup is
-limited to 5. The dependency-free limiter is in-process, resets on restart, and
-does not coordinate across workers or replicas. It is an abuse deterrent, not a
-distributed security boundary. Do not trust arbitrary forwarded-IP headers.
-Configure a trusted proxy or provider edge rate limit before exposing multiple
-instances publicly. Uploads retain the backend 25 MB and extension allowlists;
-add edge quotas if the deployment needs stronger upload abuse controls.
-
-Project uploads are stored outside public static directories in `backend/uploads`
-by default. Set `COLLABSPACE_UPLOAD_DIR` to use another local directory. That
-directory is not automatically persistent on free/ephemeral hosts. The current
-storage protocol can support a future object-storage adapter, but no cloud
-adapter is implemented or configured. Never expose the local upload directory
-as a public static directory.
-
-### Free-tier compatibility (reviewed 2026-11-27)
-
-- Render offers free static sites and web services, but its free web services
-  sleep after 15 minutes and can take about a minute to wake; their files are
-  ephemeral. Free Render Postgres is limited to 1 GB, expires after 30 days,
-  and does not include backups. Render explicitly says free instances are not
-  for production. See [Render free-instance limits](https://render.com/docs/free).
-- Neon Free is $0, with 1 GB per project and 100 compute-unit hours per project;
-  compute scales to zero after five minutes, with a six-hour history window
-  and one manual snapshot. This may suit a demo, but is not a replacement for
-  independently retained, tested production backups. See
-  [Neon pricing](https://neon.com/pricing).
-- Vercel Hobby includes free static hosting, but a Vercel frontend and a
-  separate provider's default API hostname are cross-site for the current
-  cookie policy. Use compatible custom same-site domains or a deliberately
-  tested same-origin proxy/rewrite; none is configured here. See
-  [Vercel pricing](https://vercel.com/pricing).
-- Cloudflare R2 currently includes 10 GB-month of Standard storage, 1 million
-  Class A operations, 10 million Class B operations, and free egress. It is a
-  candidate for a future adapter, not a working storage backend in this
-  application. See [R2 pricing](https://developers.cloudflare.com/r2/pricing/).
-- Railway Free includes $1/month of usage credit and services sleep after
-  roughly 5-10 minutes without outbound traffic. Database templates use the
-  limited service resources/credit; managed database plans start on Hobby. It
-  is not a dependable always-on free production backend. See
-  [Railway pricing](https://railway.com/pricing).
-
-**Conclusion:** a durable, backed-up, always-on deployment is not available
-from the reviewed free plans as a complete drop-in stack. Free tiers may be
-used for manual previews with the limits above, but do not use expiring or
-ephemeral services for user records or uploaded files.
-
-### Backup and recovery
-
-Back up PostgreSQL and the corresponding upload objects together. A database
-backup alone contains file metadata, not file contents. For a consistent
-snapshot, pause uploads/writes, capture the database, and copy the complete
-`COLLABSPACE_UPLOAD_DIR` (or future object-store bucket snapshot/version) before
-resuming writes. Store backups away from the application host and test restores
-regularly.
-
-PowerShell examples below use placeholders and prompt for the database
-password; do not put credentials in the command line or commit them:
-
-```powershell
-$DbHost = '<db-host>'
-$DbUser = '<db-user>'
-$DbName = '<db-name>'
-New-Item -ItemType Directory -Force .\backups | Out-Null
-pg_dump --host $DbHost --username $DbUser --dbname $DbName --format custom --file .\backups\collabspace.dump
-```
-
-Restore into a new, empty recovery database first; do not use `--clean` against
-an existing database:
-
-```powershell
-$RestoreDb = 'collabspace_restore_test'
-createdb --host $DbHost --username $DbUser $RestoreDb
-pg_restore --exit-on-error --no-owner --host $DbHost --username $DbUser --dbname $RestoreDb .\backups\collabspace.dump
-```
-
-Restore the matching upload-directory snapshot to the configured path, then
-verify that file metadata keys resolve to objects and that authorized downloads
-work. For a failed migration, stop application writes, preserve logs, and
-restore the database and matching file snapshot into an isolated recovery
-environment. Validate it before switching service configuration. Do not
-automatically downgrade: existing migration downgrades can remove columns or
-tables, and may discard data.
-
-### Manual review checklist
-
-- [ ] Sign up, log in, refresh, and log out.
-- [ ] Review dashboard counts, recent projects, tasks, deadlines, and activity.
-- [ ] Create, edit, open, and delete a project.
-- [ ] Invite a member; accept/reject invitations; check owner/member/viewer permissions.
-- [ ] Create, assign, edit, move, and delete tasks; verify progress.
-- [ ] Send chat messages and refresh the workspace.
-- [ ] Create, edit, and delete project notes.
-- [ ] Upload, download, and delete an allowed file; test a rejected file type.
-- [ ] Create/edit announcements and review the activity feed.
-- [ ] Read and mark notifications; follow their project/task links.
-- [ ] Review profile and settings.
-- [ ] Verify protected routes after logout and session persistence after login.
-- [ ] Check layout and navigation at mobile, tablet, and desktop widths.
-
-For backend tests, install `requirements-dev.txt` and run `python -m pytest`
-from `backend`. Frontend tests and checks are `npm test`, `npm run lint`, and
-`npm run build` from `frontend`. Check migration state with
-`python -m alembic current` and metadata drift with `python -m alembic check`
-from `backend`.
-
-## Task planning and live collaboration
-
-The project Tasks tab includes Board, List and Calendar views. Select a date's plus button to prefill a deadline. Add up to 50 checklist items in the task editor. Open Details & comments to discuss a task. Project viewers can read discussions but cannot post. In Chat, type @ and choose a teammate to insert an @email mention. Separate the mention from other text with spaces.
-
-### Local development without PostgreSQL
-
-After installing the backend requirements in .venv311, run this from the project root in PowerShell.
+Install Git, Python 3.11, and Node.js 22.12 or later with npm. Clone the repository once, or open your existing checkout.
 
 ~~~powershell
+git clone https://github.com/MahathiKadiyala/CollabSpace.git
+Set-Location CollabSpace
+~~~
+
+### 1. Start the API
+
+Run from the repository root. The launcher expects a virtual environment named `backend/.venv311`. Skip the first command if that environment already works.
+
+~~~powershell
+python -m venv backend/.venv311
+.\backend\.venv311\Scripts\python.exe -m pip install -r backend/requirements-dev.txt
 .\backend\start-local.ps1
 ~~~
 
-In a second terminal run the frontend.
+The [launcher](backend/start-local.ps1) applies migrations and starts FastAPI. It keeps the SQLite database in `backend/collabspace-local.db` and uploads in `backend/uploads/local/`. Your PostgreSQL records stay separate.
+
+### 2. Start the web app
+
+Open a second PowerShell terminal at the repository root.
 
 ~~~powershell
 Set-Location frontend
+npm.cmd ci
 $env:VITE_API_URL = 'http://localhost:8000'
 npm.cmd run dev -- --port 5173 --strictPort
 ~~~
 
-Use http://localhost:5173 and create a local account. This mode stores a separate SQLite database at backend/collabspace-local.db and files in backend/uploads/local. Both paths are ignored by Git. It does not import or overwrite PostgreSQL records.
+Open **[CollabSpace](http://localhost:5173)** and create an account. Use `localhost` consistently in both URLs so the browser sends the session cookies correctly. Press Ctrl+C in each terminal to stop the app.
 
-### Existing installations
+| Local endpoint | Purpose |
+| --- | --- |
+| [Web app](http://localhost:5173) | Sign in and open your workspace |
+| [API documentation](http://localhost:8000/docs) | Explore FastAPI routes and request schemas |
+| [Liveness](http://localhost:8000/api/health) | Check whether the API process responds |
+| [Readiness](http://localhost:8000/api/health/ready) | Check whether the API can query its database |
 
-Install updated requirements and run alembic upgrade head against the intended database before starting the new backend. Revision 20261226_06 adds a JSON checklist column and a task_comments table. Back up data before downgrading because downgrade removes both.
+## First project
 
-For immediate updates run one API worker with WebSocket upgrades enabled on /api/live. The in-memory event registry is per process. Multiple workers would need shared event delivery for consistent presence and live updates. The socket uses the existing session cookie and allowed origin. Message and comment content is fetched through authenticated HTTP requests. Notifications and comment threads periodically refresh, and project chat polls during socket outages.
+1. Open **Projects** and select **New project**. Give the project a name and deadline.
+2. Ask a teammate to register. In **Members**, invite their registered email address and choose a role. They can accept in **Notifications** without email delivery.
+3. In **Tasks**, create a task, assign it, and set a deadline. In **Calendar**, select the plus button on a date to prefill the deadline.
+4. Move the task through **To do → In progress → Review → Completed**. Open **Details & comments** to discuss it. Project progress updates as tasks are completed.
+5. In **Chat**, type `@` and choose a teammate. Leave a space after the inserted mention. Check **Analytics** to see workload and completion activity.
 
-## Account settings, analytics and workflow checks
+To try both sides of an invitation on one computer, open the second account in a private browser window.
 
-See the [Phase 5 and 6 report](docs/phase-5-6.md) for the account migration, optional SMTP setup, local containers, test results and repeatable two-account checks. Run Alembic through 20261226_07 before starting this version.
+| Role | Access |
+| --- | --- |
+| Owner | Manage project settings, invitations, roles, and deletion. Participate in all project work. |
+| Member | Create and update tasks, comment, chat, and contribute shared content. |
+| Viewer | Read project content and discussions with read-only access. |
+
+## Database options
+
+Choose **one** setup. SQLite, standalone PostgreSQL, and Docker Compose each have their own data.
+
+### PostgreSQL
+
+Use an empty PostgreSQL database and a user with permission to create tables. After installing the Python dependencies in the quick start, run these commands from the repository root.
+
+~~~powershell
+Set-Location backend
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+~~~
+
+Edit `DATABASE_URL` in `backend/.env` to point to your database. Replace the example credentials before continuing. For an existing database, read [Migration and backup safety](#migration-and-backup-safety) first.
+
+~~~powershell
+.\.venv311\Scripts\python.exe -m alembic upgrade head
+.\.venv311\Scripts\python.exe -m uvicorn app.main:app --reload
+~~~
+
+Start the web app as described in the quick start. Running Uvicorn directly leaves schema changes to Alembic.
+
+### Docker Compose
+
+The [Compose file](compose.yaml) defines a local development stack with PostgreSQL 17, FastAPI, and Vite. Stop any other processes using ports 5173 and 8000. Set `COLLAB_DB_PASSWORD` in your shell to a private alphanumeric value and keep it for future starts with the same database volume.
+
+~~~powershell
+docker compose config --quiet
+docker compose up --build
+~~~
+
+Open [the web app](http://localhost:5173). Use `docker compose down` to stop the stack and retain its database and upload volumes.
+
+## Configuration
+
+Use the [backend example](backend/.env.example) and [frontend example](frontend/.env.example) as templates. Keep credentials out of Git. Vite embeds `VITE_*` values in public browser assets.
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | SQLAlchemy connection URL. PostgreSQL uses the `postgresql+psycopg2` driver. |
+| `FRONTEND_URL`, `CORS_ORIGINS` | Frontend URL and comma-separated list of exact trusted origins. Use `http://localhost:5173` locally. |
+| `VITE_API_URL` | API origin used by the browser. Development defaults to `http://localhost:8000`. |
+| `SESSION_COOKIE_SECURE`, `SESSION_TTL_SECONDS` | Use `false` for local HTTP. Sessions default to seven days. |
+| `COLLABSPACE_UPLOAD_DIR` | Private file storage directory. The default is `backend/uploads/`. Uploads have a 25 MiB limit and an extension allowlist. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | Optional email delivery using implicit TLS, normally on port 465. |
+| `SMTP_USER`, `SMTP_PASSWORD` | Mail server credentials when authentication is required. |
+
+Verify delivery before enabling two-step sign-in. Email codes expire after ten minutes.
+
+<details>
+<summary>Runtime and security notes</summary>
+
+- FastAPI uses Argon2 password hashes and HttpOnly session cookies. State-changing requests must pass origin and CSRF checks.
+- Run a single API worker for live updates through `/api/live`. WebSocket subscriptions and rate limits are held in process memory. Multiple workers would need shared event delivery and coordinated rate limiting.
+- Sign-in allows 10 attempts per client IP per rolling minute. Registration allows five. The counters reset on process restart.
+- Production mode requires PostgreSQL, secure cookies, and trusted HTTPS origins. Use compatible same-site frontend and API hostnames. The frontend build requires a non-local HTTPS API origin.
+- PostgreSQL pool defaults are five connections plus five overflow connections per worker. Allow room for migrations and administrative connections. See [database configuration](backend/app/database.py) for timeout and pool settings.
+
+</details>
+
+## Tests
+
+Run each block from the repository root with the quick-start dependencies installed.
+
+**Backend**
+
+~~~powershell
+Set-Location backend
+.\.venv311\Scripts\python.exe -m pytest -q
+.\.venv311\Scripts\python.exe -m pip check
+~~~
+
+**Frontend**
+
+~~~powershell
+Set-Location frontend
+npm.cmd run lint
+npm.cmd test
+$env:VITE_API_URL = 'https://api.example.com'
+npm.cmd run build
+~~~
+
+The example HTTPS origin is for compilation checks only. Use the actual API origin for a working build. Set the variable back to the local API URL before starting development in that terminal.
+
+**Two-account integration check**
+
+[check_workflow.py](backend/check_workflow.py) runs migrations and creates accounts. Use a disposable database named `collabspace_test*`. It checks invitations, permissions, task transitions, analytics, live chat, notifications, file transfers, deletion, and logout. The [workflow report](docs/phase-5-6.md) includes a repeatable SQLite example.
+
+[GitHub Actions](.github/workflows/checks.yml) defines checks for the backend, PostgreSQL workflow, frontend, and container startup. It has no deployment job.
+
+## Migration and backup safety
+
+- Before upgrading an existing database, pause writes and back up both the database and its matching upload directory. File contents are stored separately from database metadata.
+- From `backend/`, use `python -m alembic current` and `python -m alembic heads` with the project environment active. Rehearse upgrades on a restored copy.
+- **If a populated database has no Alembic revision, stop before upgrading.** The initial migration creates tables. Compare the schema with the [migration history](backend/alembic/versions) on an isolated copy before adopting a revision. Stamping only changes the revision record.
+- Restore into a new database and verify authorized file downloads before switching over. Downgrades can discard data.
+
+<details>
+<summary>PostgreSQL backup and restore example</summary>
+
+Use PostgreSQL client tools and a private backup location outside the repository. Replace the placeholders and enter credentials when prompted. Copy the matching upload directory while writes are paused.
+
+~~~powershell
+$DbHost = '<db-host>'
+$DbUser = '<db-user>'
+$DbName = '<db-name>'
+$Dump = Join-Path $HOME 'collabspace-backup.dump'
+pg_dump --host $DbHost --username $DbUser --dbname $DbName --format custom --file $Dump
+~~~
+
+Restore into a new, empty recovery database.
+
+~~~powershell
+$RestoreDb = 'collabspace_restore_test'
+createdb --host $DbHost --username $DbUser $RestoreDb
+pg_restore --exit-on-error --no-owner --host $DbHost --username $DbUser --dbname $RestoreDb $Dump
+~~~
+
+</details>
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Sign-in fails or the browser reports an invalid origin | Use `localhost` for both services. Match the web app's scheme, hostname, and port to `CORS_ORIGINS`. |
+| API readiness returns 503 | Check the database service and connection URL. The SQLite launcher can run independently of PostgreSQL. |
+| The app reports missing tables or columns | Confirm which database the API uses and inspect its migration revision before upgrading. |
+| An invitation cannot find a teammate | Confirm the teammate has registered with that email in the same environment. |
+| Email codes are unavailable | Check SMTP settings and mail delivery. In-app project invitations work independently. |
+
+## Repository guide
+
+| Path | Contents |
+| --- | --- |
+| [frontend/src](frontend/src) | React pages, components, routing, authentication, and API client |
+| [frontend/src/pages/workspace](frontend/src/pages/workspace) | Project board, calendar, chat, files, and other workspace sections |
+| [backend/app](backend/app) | FastAPI routes, SQLAlchemy models, Pydantic schemas, and services |
+| [backend/alembic](backend/alembic) | Database migration scripts |
+| [backend/tests](backend/tests) | Pytest coverage for authentication, permissions, collaboration, and storage |
+| [docs](docs) | Engineering reports and UI concepts |
